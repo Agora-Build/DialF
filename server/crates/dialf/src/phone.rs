@@ -5,7 +5,7 @@
 //! [`tokio::runtime::Handle`].
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use crate::audio::engine::AudioEngine;
 use crate::audio::record::{DuplexSession, RecordOutput};
 use crate::audio::vad::{EndReason, TurnConfig};
+use crate::call_diagnostics::{AnswerFailure, JobCallTrace};
 use crate::hub::Hub;
 use crate::jobs::runner::JobIo;
 use crate::protocol::{Action, CallState};
@@ -26,6 +27,7 @@ pub struct PhoneJobIo {
     rt: Handle,
     registry: Arc<Mutex<Registry>>,
     device_id: String,
+    job_name: String,
     session: Option<DuplexSession>,
     /// True once this job placed/answered a call, so `call_ended` knows to watch the call.
     in_call: bool,
@@ -112,13 +114,15 @@ impl PhoneJobIo {
         cancel: Arc<AtomicBool>,
         force: Arc<AtomicBool>,
         abort: Arc<AtomicBool>,
+        job_name: String,
     ) -> Self {
-        Self {
+        let io = Self {
             hub,
             engine,
             rt,
             registry,
             device_id: device_id.into(),
+            job_name,
             session,
             // Inbound (auto-answered): the call already exists, so watch it for end immediately.
             in_call: inbound,
@@ -135,7 +139,11 @@ impl PhoneJobIo {
                 answered: inbound.then(Instant::now),
                 ..CallTrack::default()
             },
+        };
+        if inbound {
+            io.watch_call(false);
         }
+        io
     }
 
     /// The call disposition observed so far, or `None` if this job never had a call.
@@ -164,9 +172,23 @@ impl PhoneJobIo {
             .and_then(|d| d.current_call.as_ref().map(|c| c.state))
     }
 
+    fn watch_call(&self, outgoing: bool) {
+        let mut registry = self.registry.lock().unwrap();
+        let current = registry
+            .get(&self.device_id)
+            .and_then(|d| d.current_call.as_ref());
+        registry.job_call = Some(JobCallTrace::new(
+            &self.device_id,
+            &self.job_name,
+            self.started,
+            outgoing,
+            current,
+        ));
+    }
+
     /// Finalize any recording, returning the written file paths.
-    pub fn finish(self) -> anyhow::Result<Option<RecordOutput>> {
-        match self.session {
+    pub fn finish(mut self) -> anyhow::Result<Option<RecordOutput>> {
+        match self.session.take() {
             Some(s) => Ok(Some(s.finish()?)),
             None => Ok(None),
         }
@@ -176,6 +198,12 @@ impl PhoneJobIo {
         let hub = self.hub.clone();
         let device = self.device_id.clone();
         self.rt.block_on(hub.command(&device, action))
+    }
+}
+
+impl Drop for PhoneJobIo {
+    fn drop(&mut self) {
+        self.registry.lock().unwrap().job_call = None;
     }
 }
 
@@ -227,6 +255,7 @@ impl JobIo for PhoneJobIo {
         self.call.ended = None;
         self.call.end_reason = None;
         self.call.remote_number = Some(number.to_string());
+        self.watch_call(true);
         self.cmd(Action::Dial {
             number: number.to_string(),
             sim_sub_id: None, // job-driven dials use the default SIM
@@ -234,52 +263,58 @@ impl JobIo for PhoneJobIo {
     }
 
     fn wait_for_answer(&mut self, timeout_ms: u64) -> anyhow::Result<()> {
-        // Poll the registry (updated by the phone's call_state frames) until the call is
-        // active. dialing/ringing -> keep waiting; ended after it appeared -> the callee
-        // never answered; timeout -> give up.
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        let mut seen = false;
+        let waiting_since = Instant::now();
+        let timeout = Duration::from_millis(timeout_ms);
+        if self.registry.lock().unwrap().job_call.is_none() {
+            self.watch_call(false);
+        }
         loop {
-            // Cancelled (any Ctrl+C level / app relaunch) while the far end is still ringing:
-            // nothing here is worth letting finish — abandon the call. Hang up explicitly,
-            // because the runner skips the job's own call.hangup once a job is cancelled.
-            if JobIo::cancelled(self) {
-                let _ = self.hangup();
-                anyhow::bail!("cancelled while waiting for the call to be answered");
-            }
-            let state = self
-                .registry
-                .lock()
-                .unwrap()
-                .get(&self.device_id)
-                .and_then(|d| d.current_call.as_ref().map(|c| c.state));
-            match state {
-                Some(CallState::Active) => {
+            let failure = {
+                let registry = self.registry.lock().unwrap();
+                let trace = registry.job_call.as_ref().expect("answer wait has a call trace");
+                let state = trace.state();
+                let reason = if self.cancel.load(Relaxed) || self.force.load(Relaxed) {
+                    Some(AnswerFailure::Cancelled)
+                } else if state == Some(CallState::Ended) {
+                    Some(AnswerFailure::Disconnected)
+                } else if self.abort.load(Relaxed)
+                    || trace.connection_lost
+                    || registry.get(&self.device_id).is_none()
+                {
+                    Some(AnswerFailure::PhoneConnectionLost)
+                } else if state == Some(CallState::Active) {
                     // First sighting only: a later re-entry must not restate the answer time
                     // and shorten the reported duration.
                     self.call.answered.get_or_insert_with(Instant::now);
                     return Ok(());
+                } else if waiting_since.elapsed() >= timeout {
+                    Some(AnswerFailure::AnswerTimeout)
+                } else {
+                    None
+                };
+                reason.map(|reason| (reason, trace.wait_failed(reason, timeout_ms)))
+            };
+            if let Some((reason, error)) = failure {
+                // The runner skips its hangup step when cancelled.
+                if reason == AnswerFailure::Cancelled {
+                    let _ = self.hangup();
                 }
-                Some(_) => seen = true, // dialing / ringing
-                None if seen => {
-                    self.call.ended = Some(Instant::now());
-                    self.call.end_reason = Some(CallEnd::NoAnswer);
-                    anyhow::bail!("call ended before it was answered");
-                }
-                None => {} // not placed yet — keep waiting
-            }
-            if Instant::now() >= deadline {
                 self.call.ended = Some(Instant::now());
                 self.call.end_reason = Some(CallEnd::NoAnswer);
-                anyhow::bail!("call not answered within {timeout_ms}ms");
+                return Err(error.into());
             }
-            std::thread::sleep(Duration::from_millis(150));
+            std::thread::sleep(
+                timeout
+                    .saturating_sub(waiting_since.elapsed())
+                    .min(Duration::from_millis(150)),
+            );
         }
     }
 
     fn answer(&mut self) -> anyhow::Result<()> {
         self.in_call = true;
         self.saw_active = false; // fresh call
+        self.watch_call(false);
         self.cmd(Action::Answer { call_id: None })
     }
 
@@ -326,7 +361,6 @@ impl JobIo for PhoneJobIo {
     }
 
     fn cancelled(&self) -> bool {
-        use std::sync::atomic::Ordering::Relaxed;
         self.cancel.load(Relaxed) || self.force.load(Relaxed) || self.abort.load(Relaxed)
     }
 
@@ -412,10 +446,12 @@ mod tests {
             cancel,
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
+            "cancel-test".into(),
         );
         let start = Instant::now();
-        let err = io.wait_for_answer(30_000).unwrap_err().to_string();
-        assert!(err.contains("cancelled"), "{err}");
+        let err = io.wait_for_answer(30_000).unwrap_err();
+        let failure = err.downcast_ref::<crate::call_diagnostics::AnswerWaitError>().unwrap();
+        assert_eq!(serde_json::to_value(&failure.diagnostics).unwrap()["reason"], "cancelled");
         assert!(
             start.elapsed() < Duration::from_secs(2),
             "should not wait out the timeout, took {:?}",

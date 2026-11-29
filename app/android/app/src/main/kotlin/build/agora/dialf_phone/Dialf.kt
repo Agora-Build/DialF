@@ -64,15 +64,15 @@ object Dialf {
         serviceListener?.invoke(event)
     }
 
-    fun emitCallState(call: Call) {
+    fun emitCallState(call: Call, telecomState: Int = call.state) {
+        // Keep the last reported state until Telecom supplies a terminal state and cause.
+        if (telecomState == Call.STATE_DISCONNECTING) return
         val id = idFor(call)
-        val state = when (call.state) {
+        val state = when (telecomState) {
             Call.STATE_RINGING -> "ringing"
-            // Outbound call placed but not yet answered — keep distinct from "active" so the
-            // daemon's call.wait_answered can block until the callee actually picks up.
-            Call.STATE_DIALING, Call.STATE_CONNECTING -> "dialing"
+            Call.STATE_ACTIVE, Call.STATE_HOLDING -> "active"
             Call.STATE_DISCONNECTED -> "ended"
-            else -> "active" // active / holding
+            else -> "dialing"
         }
         val details = call.details
         val number = details?.handle?.schemeSpecificPart
@@ -81,14 +81,16 @@ object Dialf {
             Call.Details.DIRECTION_OUTGOING -> "out"
             else -> "in"
         }
-        emit(
-            mapOf(
-                "type" to "call_state",
-                "call_id" to id,
-                "state" to state,
-                "number" to number,
-                "direction" to direction,
-            )
+        val event = mutableMapOf<String, Any?>(
+            "type" to "call_state",
+            "call_id" to id,
+            "state" to state,
+            "number" to number,
+            "direction" to direction,
         )
+        if (state == "ended") {
+            details?.disconnectCause?.code?.let { event["disconnect_cause"] = it }
+        }
+        emit(event)
     }
 }

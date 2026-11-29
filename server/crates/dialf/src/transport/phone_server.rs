@@ -222,23 +222,19 @@ async fn handle_phone_msg(state: &DaemonState, device_id: &str, msg: PhoneToServ
             state: cs,
             number,
             direction,
+            disconnect_cause,
         } => {
-            {
-                let mut reg = state.registry.lock().unwrap();
-                if let Some(dev) = reg.get_mut(device_id) {
-                    dev.last_seen_ms = now_ms();
-                    dev.current_call = if cs == CallState::Ended {
-                        None
-                    } else {
-                        Some(CallInfo {
-                            call_id: call_id.clone(),
-                            number: number.clone(),
-                            state: cs,
-                            direction,
-                        })
-                    };
-                }
-            }
+            state.registry.lock().unwrap().report_call(
+                device_id,
+                CallInfo {
+                    call_id: call_id.clone(),
+                    number: number.clone(),
+                    state: cs,
+                    direction,
+                },
+                disconnect_cause,
+                now_ms(),
+            );
             // Crash-recovery markers. On an active daemon-driven call, drop a marker so a daemon
             // crash can hang the orphan up on restart; on the call ending, clear it. Reconcile: if a
             // marker left by a *prior* run names THIS exact call and no job is driving it now, it
@@ -502,11 +498,171 @@ async fn trigger_autoanswer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{ControlOp, ControlRequest};
+    use serde_json::json;
+    use tracing::instrument::WithSubscriber;
 
     #[test]
     fn relaunch_only_on_changed_instance_id() {
         assert!(is_relaunch("b", Some("a"))); // changed -> app relaunched
         assert!(!is_relaunch("a", Some("a"))); // unchanged -> reconnect
         assert!(!is_relaunch("a", None)); // first sighting -> reconnect
+    }
+
+    #[tokio::test]
+    async fn outbound_answer_failure_reports_what_the_daemon_observed() {
+        for (reason, terminal_report, code) in [
+            ("disconnected", true, Some(999)),
+            ("disconnected", true, None),
+            ("phone_connection_lost", false, None),
+            ("answer_timeout", false, None),
+            ("cancelled", false, None),
+        ] {
+            let state = daemon::tests::test_state(Default::default());
+            let device = "test-phone";
+            let cancelled = reason == "cancelled";
+            state.registry.lock().unwrap().upsert(DeviceInfo {
+                id: device.into(),
+                name: device.into(),
+                addr: None,
+                last_seen_ms: now_ms(),
+                current_call: cancelled.then(|| CallInfo {
+                    call_id: "ac-1".into(),
+                    number: Some("test-number".into()),
+                    state: CallState::Dialing,
+                    direction: Direction::Out,
+                }),
+                adb: None,
+            });
+            let (tx, mut commands) = tokio::sync::mpsc::channel(4);
+            state.hub.register(device, tx, Default::default());
+            let steps = if cancelled {
+                "- type: call.wait_answered\n  timeout_ms: 10000\n"
+            } else {
+                "- type: call.dial\n  number: test-number\n- type: call.wait_answered\n  timeout_ms: 10\n"
+            };
+            let request = ControlRequest {
+                id: "test-run".into(),
+                op: ControlOp::JobRun {
+                    path: None,
+                    steps: Some(crate::jobs::schema::parse(steps).unwrap()),
+                    device: Some(device.into()),
+                    name: Some("outbound check".into()),
+                    record_dir: None,
+                },
+            };
+            let run_phone = async {
+                if cancelled {
+                    // The wait-only job creates its trace after entering the wait step.
+                    while state.registry.lock().unwrap().job_call.is_none() {
+                        tokio::task::yield_now().await;
+                    }
+                    state.job_cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let Some(ServerToPhone::Cmd { cmd_id, action: Action::Hangup { .. } }) =
+                        commands.recv().await
+                    else {
+                        panic!("cancelled wait did not hang up");
+                    };
+                    state.hub.resolve_ack(device, &cmd_id, Ok(()));
+                    return;
+                }
+                let Some(ServerToPhone::Cmd { cmd_id, action: Action::Dial { .. } }) =
+                    commands.recv().await
+                else {
+                    panic!("job did not dial");
+                };
+                let mut call = json!({
+                    "type": "call_state", "call_id": "ac-1", "state": "dialing",
+                    "number": "test-number", "direction": "out",
+                });
+                let mut frames = vec![Message::Text(call.to_string())];
+                if terminal_report {
+                    call["state"] = json!("ended");
+                    call["carrier_text"] = json!("test-carrier-text");
+                    call["sim_sub_id"] = json!("test-sim");
+                    if let Some(code) = code {
+                        call["disconnect_cause"] = json!(code);
+                    }
+                    frames.push(Message::Text(call.to_string()));
+                    call.as_object_mut().unwrap().remove("disconnect_cause");
+                    frames.push(Message::Text(call.to_string())); // repeated removal callback
+                }
+                // Report both states before ack, so the wait step cannot poll in between.
+                let mut read = futures_util::stream::iter(frames.into_iter().map(Ok));
+                reader_loop(&mut read, &state, device).await.unwrap();
+                if reason == "phone_connection_lost" {
+                    state.registry.lock().unwrap().remove(device);
+                }
+                state.hub.resolve_ack(device, &cmd_id, Ok(()));
+            };
+            let log_path = std::env::temp_dir().join(format!(
+                "dialfd-answer-wait-{}-{reason}-{}.log",
+                std::process::id(),
+                now_ms()
+            ));
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&log_path)
+                .unwrap();
+            let (writer, guard) = tracing_appender::non_blocking(file);
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(writer)
+                .finish();
+            let (response, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(daemon::handle(&state, request), run_phone)
+            })
+            .with_subscriber(subscriber)
+            .await
+            .unwrap();
+            drop(guard);
+            let log = std::fs::read_to_string(&log_path).unwrap();
+            std::fs::remove_file(log_path).unwrap();
+            assert_eq!(response.id, "test-run");
+            assert!(response.done);
+            assert_eq!(response.ok, Some(false));
+            let error = response.error.unwrap();
+            let diagnostics = &response.data.unwrap()["call_diagnostics"];
+            assert_eq!(diagnostics["job_name"], "outbound-check");
+            assert_eq!(diagnostics["call_id"], "ac-1");
+            assert_eq!(diagnostics["reason"], reason);
+            let transitions = diagnostics["transitions"].as_array().unwrap();
+            assert_eq!(transitions[0]["state"], "dialing");
+            assert_eq!(transitions.len(), if terminal_report { 2 } else { 1 });
+            if terminal_report {
+                assert_eq!(transitions[1]["state"], "ended");
+                assert_eq!(transitions[1].get("disconnect_cause"), code.map(|c| json!(c)).as_ref());
+            }
+            for entry in transitions.iter().chain(std::iter::once(diagnostics)) {
+                let utc = chrono::DateTime::parse_from_rfc3339(entry["utc"].as_str().unwrap()).unwrap();
+                assert_eq!(utc.offset().local_minus_utc(), 0);
+                assert!(entry["elapsed_ms"].as_u64().unwrap() <= diagnostics["elapsed_ms"].as_u64().unwrap());
+            }
+            let warnings: Vec<_> = log
+                .lines()
+                .filter(|line| line.contains("call answer wait failed"))
+                .collect();
+            assert_eq!(warnings.len(), 1, "{log}");
+            let warning = warnings[0];
+            assert!(warning.contains("WARN"), "{warning}");
+            assert!(warning.contains("job_name=outbound-check"), "{warning}");
+            assert!(warning.contains("call_id=\"ac-1\""), "{warning}");
+            assert!(warning.contains(&format!("reason=\"{reason}\"")), "{warning}");
+            assert!(warning.contains(&format!("utc={}", diagnostics["utc"].as_str().unwrap())), "{warning}");
+            assert!(warning.contains(&format!("elapsed_ms={}", diagnostics["elapsed_ms"])), "{warning}");
+            assert!(warning.contains(&error), "{warning}");
+            if let Some(code) = code {
+                assert!(warning.contains(&format!("disconnect_cause={code}")), "{warning}");
+            } else {
+                assert!(!warning.contains("disconnect_cause="), "{warning}");
+            }
+            for private_field in ["test-number", "test-carrier-text", "test-sim"] {
+                assert!(!log.contains(private_field));
+                assert!(!diagnostics.to_string().contains(private_field));
+            }
+            assert!(state.registry.lock().unwrap().job_call.is_none());
+        }
     }
 }

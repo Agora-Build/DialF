@@ -720,7 +720,12 @@ pub async fn handle(state: &DaemonState, req: ControlRequest) -> ControlResponse
             // Full cause chain ("{:#}"), so wrapped errors surface the underlying reason —
             // e.g. a YAML parse error includes "… at line N column M".
             error: Some(format!("{e:#}")),
-            data: None,
+            data: e
+                .downcast_ref::<crate::call_diagnostics::AnswerWaitError>()
+                .map(|wait| {
+                    wait.log();
+                    json!({ "call_diagnostics": wait.diagnostics })
+                }),
         },
     }
 }
@@ -1518,28 +1523,33 @@ pub async fn run_job_on_device(
             Some(dir) => {
                 // Stamped as close to the first captured frame as we can get, so a consumer
                 // can place the recording on a wall clock.
-                t0_epoch_ms = Some(now_ms());
+                let stamp = now_ms();
+                t0_epoch_ms = Some(stamp);
                 Some(engine.start_duplex(
                     dir,
-                    session_name(label.as_deref(), now_ms()),
+                    session_name(label.as_deref(), stamp),
                     mix_recording,
                     mix_tx_left,
                 )?)
             }
             None => None,
         };
+        let job_name = label
+            .as_deref()
+            .and_then(sanitize_label)
+            .unwrap_or_else(|| session_name(None, t0_epoch_ms.unwrap_or_else(now_ms)));
         let mut io = PhoneJobIo::new(
-            hub, engine, rt, registry, device_id, session, inbound, cancel, force, abort,
+            hub, engine, rt, registry, device_id, session, inbound, cancel, force, abort, job_name,
         );
         let run = runner::run_job(&job, &mut io);
         // Read the call disposition before `finish` consumes the IO.
         let call = io.call_summary();
         // Finalize the recording BEFORE propagating a run error, so a cancelled/force-cancelled
         // job still saves its audio files (rx/tx/mix) up to the cancel point.
-        let recording = io.finish()?;
+        let recording = io.finish();
         Ok(JobRunOutput {
             outcomes: run?,
-            recording,
+            recording: recording?,
             call,
             t0_epoch_ms,
         })
@@ -1584,7 +1594,7 @@ fn ok_data(id: &str, data: serde_json::Value) -> ControlResponse {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
@@ -1810,7 +1820,7 @@ mod tests {
         drop(squatter);
     }
 
-    fn test_state(autoanswer: BTreeMap<String, Option<String>>) -> DaemonState {
+    pub(crate) fn test_state(autoanswer: BTreeMap<String, Option<String>>) -> DaemonState {
         let mut config = Config::default();
         config.autoanswer = autoanswer;
         let (events, _) = tokio::sync::broadcast::channel(16);

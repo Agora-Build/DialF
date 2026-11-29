@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::call_diagnostics::JobCallTrace;
 use crate::protocol::{CallState, Direction};
 
 /// State of the device's current call, if any.
@@ -112,6 +113,8 @@ pub struct DeviceInfo {
 #[derive(Debug, Default)]
 pub struct Registry {
     devices: HashMap<String, DeviceInfo>,
+    // The sound-card guard allows one job at a time. Keep its trace across socket drops.
+    pub(crate) job_call: Option<JobCallTrace>,
 }
 
 impl Registry {
@@ -127,7 +130,32 @@ impl Registry {
 
     /// Remove a device by id.
     pub fn remove(&mut self, id: &str) -> Option<DeviceInfo> {
-        self.devices.remove(id)
+        let removed = self.devices.remove(id);
+        if removed.is_some() {
+            if let Some(trace) = &mut self.job_call {
+                trace.disconnected(id);
+            }
+        }
+        removed
+    }
+
+    pub(crate) fn report_call(&mut self, id: &str, call: CallInfo, cause: Option<i32>, now_ms: i64) {
+        let Some(dev) = self.devices.get_mut(id) else {
+            return;
+        };
+        dev.last_seen_ms = now_ms;
+        if let Some(trace) = &mut self.job_call {
+            trace.record(id, &call, cause);
+        }
+        if call.state != CallState::Ended {
+            dev.current_call = Some(call);
+        } else if dev
+            .current_call
+            .as_ref()
+            .is_some_and(|c| c.call_id == call.call_id)
+        {
+            dev.current_call = None;
+        }
     }
 
     /// Look up a device by id.
@@ -157,7 +185,7 @@ impl Registry {
             .map(|(id, _)| id.clone())
             .collect();
         for id in &stale {
-            self.devices.remove(id);
+            self.remove(id);
         }
         stale
     }

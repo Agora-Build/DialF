@@ -9,6 +9,7 @@
 pub mod adb_link;
 pub mod audio;
 pub mod bundle;
+mod call_diagnostics;
 pub mod config;
 pub mod daemon;
 pub mod hostcheck;

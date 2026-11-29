@@ -87,6 +87,9 @@ pub enum PhoneToServer {
         #[serde(default)]
         number: Option<String>,
         direction: Direction,
+        /// Raw Android Telecom DisconnectCause code, when reported on Ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disconnect_cause: Option<i32>,
     },
     /// An SMS was received (or send confirmation echoed).
     Sms {

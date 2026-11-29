@@ -22,7 +22,7 @@ closed.
 |--------------|-----------------------------------------------------------------------|
 | `hello`      | `device_id`, `name`, `key`, `caps[]`, `app_version?`                   |
 | `heartbeat`  | `ts`, `battery?`, `adb?` — sent right after `hello`, then ~every 30s, and at once when `adb` changes |
-| `call_state` | `call_id`, `state` (`dialing`/`ringing`/`active`/`ended`), `number?`, `direction` (`in`/`out`). `dialing` = outbound, far end ringing, not yet answered; `active` = answered/connected |
+| `call_state` | `call_id`, `state` (`dialing`/`ringing`/`active`/`ended`), `number?`, `direction` (`in`/`out`), `disconnect_cause?` (raw Android Telecom integer code on `ended`). `dialing` = connecting or waiting for answer; `active` = answered/connected |
 | `sms`        | `direction` (`in`/`out`), `from?`, `to?`, `body`, `ts`                 |
 | `calls`      | `entries[]` of `{number?, kind, ts, duration}` — reply to `list_calls` |
 | `sims`       | `entries[]` of `{slot, sub_id, name?, carrier?, number?, is_default}` — reply to `list_sims` |
@@ -171,6 +171,17 @@ alone, with the step timestamps used for segmentation and cross-checking.
 
 `recording` is absent for a job that ran without audio; `call` is absent when the job placed
 no call (e.g. `record-only.yaml`).
+
+When `call.wait_answered` fails, the response keeps `done: true`, `ok: false`, and its
+`error` string. The optional `data.call_diagnostics` object contains `reason`
+(`disconnected`, `phone_connection_lost`, `cancelled`, or `answer_timeout`),
+`job_name`, `call_id` when known, `utc`, `elapsed_ms`, and up to 16 recent call
+`transitions`. Each transition carries its `state`, UTC receipt time, and elapsed
+milliseconds from job start. An `ended` transition can include `disconnect_cause`.
+Older apps omit the code, and unrecognized integer codes are preserved. The daemon
+logs a `call answer wait failed` warning with the same reason, job name, call ID,
+timing, error message, and disconnect cause when available. The diagnostic fields
+exclude the call's phone number, carrier text, and SIM identifiers.
 
 **`rx_silent`** is true when rx never peaked above −40 dBFS over at least 2 s of recording —
 the phone's audio did not reach the capture (wrong `remix` channel, a card's input routing,
