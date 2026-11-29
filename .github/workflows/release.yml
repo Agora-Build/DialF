@@ -18,6 +18,7 @@ permissions:
 
 env:
   ORT_VERSION: "1.17.1"
+  ORT_NUGET_SHA256: "60493669633f99542a0a3e4dd17bfa9542cbfcd9852ef672f8c36ce6a9d2d935"
 
 jobs:
   build:
@@ -28,21 +29,21 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             artifact: darwin-aarch64
-            ort_plat: osx-arm64
+            ort_rid: osx-arm64
           - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact: darwin-x86_64
-            ort_plat: osx-x86_64
+            ort_rid: osx-x64
           # Pinned, not ubuntu-latest: the runner's glibc sets the oldest glibc the binary
           # runs on (2.39 = Ubuntu 24.04 / Debian 13), and -latest moved to 26.04 unannounced.
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             artifact: linux-x86_64
-            ort_plat: linux-x64
+            ort_rid: linux-x64
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact: linux-aarch64
-            ort_plat: linux-aarch64
+            ort_rid: linux-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +67,31 @@ jobs:
         timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y patchelf
 
-      - name: Build (ten-vad from source; auto-downloads onnxruntime for the target)
+      - name: Provision ONNX Runtime from NuGet
+        shell: bash
+        env:
+          ORT_RID: ${{ matrix.ort_rid }}
+        run: |
+          ort_root="$RUNNER_TEMP/dialf-ort"
+          archive="$RUNNER_TEMP/onnxruntime.nupkg"
+          curl -fsSL --retry 3 --output "$archive" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg"
+          printf '%s  %s\n' "$ORT_NUGET_SHA256" "$archive" | shasum -a 256 -c -
+          mkdir -p "$ort_root/include" "$ort_root/lib"
+          unzip -q -j "$archive" 'build/native/include/*' -d "$ort_root/include"
+          unzip -q "$archive" LICENSE ThirdPartyNotices.txt -d "$ort_root"
+          # NuGet uses an unversioned filename for a library with a versioned load name.
+          case "$ORT_RID" in
+            osx-*) lib=libonnxruntime.dylib; versioned="libonnxruntime.${ORT_VERSION}.dylib" ;;
+            linux-*) lib=libonnxruntime.so; versioned="libonnxruntime.so.${ORT_VERSION}" ;;
+            *) exit 1 ;;
+          esac
+          unzip -q -j "$archive" "runtimes/$ORT_RID/native/$lib" -d "$ort_root/lib"
+          mv "$ort_root/lib/$lib" "$ort_root/lib/$versioned"
+          ln -s "$versioned" "$ort_root/lib/$lib"
+          echo "ORT_ROOT=$ort_root" >> "$GITHUB_ENV"
+
+      - name: Build (ten-vad from source)
         working-directory: server
         run: cargo build --release --target ${{ matrix.target }}
 
@@ -74,10 +99,12 @@ jobs:
         shell: bash
         run: |
           stage="dialf-${VERSION}-${{ matrix.artifact }}"
-          ortlib="$HOME/.cargo/ten-vad-ort/${ORT_VERSION}/onnxruntime-${{ matrix.ort_plat }}-${ORT_VERSION}/lib"
+          ortlib="$ORT_ROOT/lib"
           mkdir -p "$stage"
           cp "server/target/${{ matrix.target }}/release/dialf" "$stage/dialf"
           cp third_party/ten-vad/src/onnx_model/ten-vad.onnx "$stage/ten-vad.onnx"
+          cp "$ORT_ROOT/LICENSE" "$stage/ONNXRuntime-LICENSE"
+          cp "$ORT_ROOT/ThirdPartyNotices.txt" "$stage/ONNXRuntime-ThirdPartyNotices.txt"
           strip "$stage/dialf" || true
           if [ "${{ runner.os }}" = "macOS" ]; then
             cp -a "$ortlib"/libonnxruntime*.dylib "$stage/"
@@ -105,6 +132,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Keep the SDK compatible with the checked-in Gradle wrapper.
+          flutter-version: "3.44.2"
       - name: Build APK (release build, stable sideload signing)
         working-directory: app
         run: |
