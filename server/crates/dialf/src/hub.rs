@@ -27,6 +27,17 @@ struct WsConn {
     cancel: Arc<Notify>,
 }
 
+/// What [`Hub::unregister`] found for the closing socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unregistered {
+    /// It was the current connection, and is now removed.
+    Removed,
+    /// A newer connection had already taken over; that one is left alone.
+    Superseded,
+    /// Nothing was registered: the stale-connection reaper already dropped the device.
+    AlreadyDropped,
+}
+
 /// Manages all connected phone WebSocket connections.
 pub struct Hub {
     conns: Mutex<HashMap<String, Arc<WsConn>>>,
@@ -80,9 +91,9 @@ impl Hub {
     }
 
     /// Remove a connection (identified by its `gen`) and fail its pending acks. A no-op if a
-    /// newer connection has already taken over — returns whether this call actually removed it,
-    /// so the caller knows whether to also drop the device from the registry.
-    pub fn unregister(&self, device_id: &str, gen: u64) -> bool {
+    /// newer connection has already taken over or the device was already dropped — only
+    /// [`Unregistered::Removed`] means the caller should also drop the device from the registry.
+    pub fn unregister(&self, device_id: &str, gen: u64) -> Unregistered {
         let mut conns = self.conns.lock().unwrap();
         match conns.get(device_id) {
             Some(conn) if conn.gen == gen => {
@@ -90,9 +101,10 @@ impl Hub {
                 for (_, tx) in conn.acks.lock().unwrap().drain() {
                     let _ = tx.send(Err("device disconnected".to_string()));
                 }
-                true
+                Unregistered::Removed
             }
-            _ => false, // a newer connection owns this device now; leave it alone
+            Some(_) => Unregistered::Superseded,
+            None => Unregistered::AlreadyDropped,
         }
     }
 
@@ -213,11 +225,22 @@ mod tests {
 
         // The OLD socket tearing down must NOT remove the current (newer) connection —
         // this is the bug that made commands time out after a silent reconnect.
-        assert!(!hub.unregister("dev", gen1));
+        assert_eq!(hub.unregister("dev", gen1), Unregistered::Superseded);
         assert!(hub.conn("dev").is_ok(), "newer connection stays registered");
 
         // The current connection's own teardown does remove it.
-        assert!(hub.unregister("dev", gen2));
+        assert_eq!(hub.unregister("dev", gen2), Unregistered::Removed);
         assert!(hub.conn("dev").is_err(), "device gone after current connection closes");
+    }
+
+    #[test]
+    fn a_reaped_connection_closes_as_already_dropped_not_superseded() {
+        let hub = Hub::new();
+        let (tx, _rx) = mpsc::channel(4);
+        let cancel = Arc::new(Notify::new());
+        let gen = hub.register("dev", tx, cancel.clone());
+        hub.drop_device("dev"); // the stale reaper
+        // Its socket then closes; this used to be logged as "a newer connection is active".
+        assert_eq!(hub.unregister("dev", gen), Unregistered::AlreadyDropped);
     }
 }

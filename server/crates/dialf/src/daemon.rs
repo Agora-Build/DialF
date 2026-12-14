@@ -535,6 +535,7 @@ pub async fn run(config: Config, config_path: PathBuf) -> anyhow::Result<()> {
         capture_probe,
         sox_check,
     };
+    discovery::supervise(state.mdns.clone(), (*state.config).clone());
     if let Some(port) = lan_ws_port(&state.config.ws_bind) {
         for f in crate::reachability::firewall_findings(port) {
             tracing::warn!(problem = %f.problem, fix = %f.fix, "phones may not reach this daemon");

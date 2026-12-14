@@ -14,6 +14,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::daemon::{self, now_ms, DaemonState, InboundHandler};
+use crate::hub::Unregistered;
 use crate::protocol::{Action, CallState, Direction, PhoneToServer, ServerToPhone};
 use crate::registry::{CallInfo, DeviceInfo};
 
@@ -174,11 +175,16 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, state: DaemonState) ->
     // Cleanup — but only drop the device if we're still the current connection. If a newer
     // reconnect has superseded us, `unregister` is a no-op and we must leave its record intact
     // (this is the bug that made commands time out after a silent reconnect).
-    if state.hub.unregister(&device_id, gen) {
-        state.registry.lock().unwrap().remove(&device_id);
-        tracing::info!(%device_id, "phone disconnected");
-    } else {
-        tracing::info!(%device_id, gen, "old socket closed; a newer connection is active");
+    match state.hub.unregister(&device_id, gen) {
+        Unregistered::Removed => {
+            state.registry.lock().unwrap().remove(&device_id);
+            tracing::info!(%device_id, "phone disconnected");
+        }
+        Unregistered::Superseded => {
+            tracing::info!(%device_id, gen, "old socket closed; a newer connection is active")
+        }
+        // The reaper has already logged the drop.
+        Unregistered::AlreadyDropped => tracing::debug!(%device_id, gen, "stale socket closed"),
     }
     writer.abort();
     result

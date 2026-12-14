@@ -199,7 +199,17 @@ GitHub release. Verify with `npm view @agora-build/dialf version` and
   running in the daemon). The job runs **in the daemon**, not the client.
 - **mDNS**: a loopback-bound daemon must not advertise, and every daemon start reaps
   *orphaned* advertisers (`ppid == 1`) of any instance name — killed scratch daemons used to
-  leave ghost endpoints luring phones for weeks.
+  leave ghost endpoints luring phones for weeks. (A manual SIGTERM still orphans the advertiser:
+  dialfd has no SIGTERM handler, so `Drop` never runs; launchd's `service stop` kills the
+  child too.)
+- **The advertiser can die under a running daemon**, and a phone with no address typed in
+  finds dialfd *only* by mDNS — so it stays away while dialfd is up and reachable. A Pixel was
+  absent from 30 Nov to 13 Dec and reconnected 2 s after dialfd restarted, with nothing in
+  the daemon log in between (cause not proven; the Mac rebooted before anyone looked).
+  `discovery::supervise` now checks the `dns-sd`/`avahi-publish` child every 10 s, logs its
+  exit with the responder's last output line, and restarts it (backoff to 5 min; a restart
+  failing for the same reason is retried quietly). It cannot see a responder that stays
+  running but whose registration was lost.
 - **"Phone always disconnected" is usually the host, not dialf.** Two host things are needed:
   an mDNS responder (Linux: avahi-daemon *plus* `avahi-publish`, and on NixOS
   `publish.userServices` or avahi refuses a non-root publisher) and a firewall open on TCP
