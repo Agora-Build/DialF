@@ -373,7 +373,7 @@ Every op takes `device` (omit when exactly one phone is connected) unless noted.
 | `override.set` | `record_dir?`, `autoanswer?` | active overrides |
 | `override.show` | — | active overrides |
 | `override.clear` | `record_dir?`, `autoanswer?` | active overrides |
-| `share.start` / `share.devices` / `share.stop` / `share.status` | see [DEVICE_SHARING.md](DEVICE_SHARING.md) | |
+| `share.start` / `share.devices` / `share.stop` / `share.status` | see [DEVICE_SHARING.md](DEVICE_SHARING.md); iPhones: [PROTOCOL.md](PROTOCOL.md#iphone-screen-sharing) | |
 
 **Runtime overrides.** `override.set` redirects recordings (`record_dir`) and replaces the
 auto-answer map without touching the owner's config file — the job can be a path, inline

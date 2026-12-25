@@ -1,5 +1,8 @@
 # Device sharing — use a phone attached to another machine
 
+This page is about **Android phones, over adb**. To see and control an **iPhone** from a web
+browser, see [iPhone screen sharing](../README.md#iphone-screen-sharing-dialf-remote).
+
 The phone is plugged into machine **A**. You want `adb` on machine **B**. A and B can reach
 each other over a LAN or a Netbird/WireGuard overlay, and neither is on the public internet.
 

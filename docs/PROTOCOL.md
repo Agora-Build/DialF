@@ -57,6 +57,31 @@ skipped + logged.
 
 ---
 
+### Phones over Bluetooth
+
+A phone named in `bluetooth_phones` is listed in `devices.list` like any other, with an id of
+`bt-` plus the end of its Bluetooth address, `addr: null`, and:
+
+```jsonc
+"bluetooth": { "service": true,   // has mobile service
+               "signal": 3,       // 0–5
+               "battery": 5,      // 0–5
+               "texts": "on" }    // or why texts don't work
+```
+
+Fields the phone hasn't reported are left out. `call.dial`, `call.answer`, `call.hangup`,
+`call.reject`, `sms.send` and `sms.list` work as usual; SIM choice, the call log, voicemail and
+MMI codes return an error.
+
+### iPhone screen sharing
+
+`share.start`, `share.devices`, `share.stop` and `share.status` act on the iPhone share when given
+`"profile": "ios"`; it is separate from the adb share. `share.start` takes one name in `targets`,
+and `bind`, `token` and `expire_after`. It answers before the phone is ready: poll `share.status`
+until `ready` is true; until then `note` says what is happening. `video_problem` says why the page
+fell back to pictures without sound. With `token`, the reply to `share.start` carries
+`codes: {view, control}`, once.
+
 ### Wireless adb
 
 Apps that support it report their wireless-debugging state on the heartbeat:

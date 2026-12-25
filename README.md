@@ -220,34 +220,74 @@ field.
 
 Start the daemon (or install it as a service, above), then drive it with `dialf`:
 
-```sh
-dialf daemon                                   # run dialfd (control socket + WS + mDNS)
-dialf devices                                  # list connected phones (add --human for a readable list)
-dialf sims <device>                            # list SIMs (slot/number/carrier, default tagged)
+**Daemon and service**
 
-dialf call dial   <device> <number> [--sim N]  # place a call (default SIM if --sim omitted)
+```sh
+dialf daemon [--config <file>]                 # run dialfd in this terminal
+dialf service install [--user] [--config <file>]           # run it in the background
+dialf service start | stop | restart | status | uninstall [--user]
+dialf --version                                # CLI and running daemon versions
+dialf <command> --help                         # every option, explained
+```
+
+**Phones**
+
+```sh
+dialf devices [--human]                        # connected phones, over WiFi or Bluetooth
+dialf devices bluetooth                        # phones paired with this computer
+dialf sims <device>                            # SIMs: slot, number, carrier  (app only)
+```
+
+**Calls and texts** — commands marked *app only* need the DialF Phone app, so not over Bluetooth
+
+```sh
+dialf call dial   <device> <number> [--sim N]  # place a call (--sim: app only)
 dialf call answer <device>                     # answer the ringing call
 dialf call hangup <device>                     # end the active call
-dialf call reject <device> [--drop]            # decline ringing call (--drop = answer+hangup)
-dialf call list   <device> [--human]           # read the call log (JSON, or --human)
+dialf call reject <device> [--drop]            # decline it (--drop = answer, then hang up)
+dialf call list   <device> [--human]           # the call log  (app only)
 
 dialf sms send <device> <to> <body>            # send a text
-dialf sms list <device> [--human]              # read recent texts (JSON, or --human)
+dialf sms list <device> [--human]              # read recent texts
 
-dialf voicemail off <device> [--sim N]                  # disable carrier voicemail
-dialf voicemail on  <device> [--number <vm#>] [--sim N] # re-enable
-dialf mmi <device> <code> [--sim N]            # (advanced) raw MMI/USSD code, returns the reply
+dialf voicemail off <device> [--sim N]         # disable carrier voicemail  (app only)
+dialf voicemail on  <device> [--number <vm#>] [--sim N]    # re-enable it  (app only)
+dialf mmi <device> <code> [--sim N]            # raw MMI/USSD code  (app only)
+```
 
-dialf run  <job.yaml> [--device <id>] [--name <label>]   # run a scripted job once
-dialf run  <job.yaml> --autoanswer <numbers>   # serve: answer those numbers with this job (Ctrl-C reverts)
-dialf play <file>                              # inject audio out the sound card
-dialf manifest                                 # which job steps this build implements
-dialf --version                                # CLI + running daemon (dialfd) versions
+**Jobs and auto-answer**
 
-dialf devices share --list                     # adb devices attached to this host
-dialf devices share --target <serial> [--token] [--expire-after N] [--forward-port P]
-dialf devices share --status | --stop          # what's shared / close it
-dialf devices connect <host> --token <dvs_…>   # reach a token-protected share (runs until Ctrl-C)
+```sh
+dialf run <job.yaml> [--device <id>] [--name <label>] [--record-dir <dir>]   # run once
+dialf run <job.yaml> --autoanswer <numbers>    # answer those numbers with it, until Ctrl-C
+dialf play <file>                              # play audio out the sound card
+dialf manifest [--daemon]                      # the job steps this build implements
+
+dialf override autoanswer [<number>[=<job.yaml>]...] [--inline]   # replace the auto-answer list
+dialf override record-dir <dir>                # save recordings elsewhere
+dialf override show
+dialf override clear [--autoanswer] [--record-dir]   # a dialfd restart also clears them
+```
+
+**Share a phone** — Android over adb, iPhone as a web page
+
+```sh
+dialf devices share --list                     # Android devices attached to this host
+dialf devices share --target <serial> | --all [--token] [--expire-after <s>] [--bind <addr>]
+                    [--forward-port <ports>]   # for scrcpy and similar
+dialf devices share --status | --stop
+dialf devices connect <host> --token <dvs_…>   # reach a token-protected share, until Ctrl-C
+
+dialf devices ios-setup --target "<iPhone name>" [--team <id>] [--bundle-id <id>]   # once
+dialf devices share --ios --target "<iPhone name>" [--token] [--expire-after <s>] [--bind <addr>]
+dialf devices share --ios --list | --status | --stop
+```
+
+**Move a setup to another machine**
+
+```sh
+dialf export [<folder>] [-o <file.zip>] [--config <file>]
+dialf import <folder or .zip> [--override] [--no-restart]
 ```
 
 `<device>` is the id the phone registered as (see `dialf devices`). `dialf` talks to `dialfd`
