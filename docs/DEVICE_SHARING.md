@@ -1,12 +1,31 @@
 # Device sharing — use a phone attached to another machine
 
-This page is about **Android phones, over adb**. To see and control an **iPhone** from a web
-browser, see [iPhone screen sharing](../README.md#iphone-screen-sharing-dialf-remote).
+One command shares a phone that is attached to this machine. Say which kind it is:
+
+| | [Android](#android-over-adb) | [iPhone](#iphone-in-a-web-browser-dialf-remote) |
+|---|---|---|
+| Command | `dialf devices share --android` | `dialf devices share --ios` |
+| The other side gets | `adb`: shell, install, logcat, files, scrcpy | a web page: screen, sound, touch, typing |
+| The other side needs | `adb` | a web browser |
+| The phone's side needs | macOS or Linux, cable or WiFi | a Mac with Xcode, and a cable |
+| Set up first | — | `dialf devices ios-setup` |
+| Default address | `0.0.0.0:5939` | `0.0.0.0:5940` |
+| `--token` | one token, used by `dialf devices connect` | two codes typed into the page: to view, to control |
+| `--all` | every attached phone, later ones too | every attached iPhone that is set up, now |
+
+For both: the share is **open to anyone who can reach the address** unless you add `--token`, it
+is not encrypted by DialF, it closes by itself after an hour (`--expire-after <seconds>`), and
+`--list`, `--status` and `--stop` work the same way. The two are independent, so you can run one
+of each at once.
+
+---
+
+## Android over adb
 
 The phone is plugged into machine **A**. You want `adb` on machine **B**. A and B can reach
 each other over a LAN or a Netbird/WireGuard overlay, and neither is on the public internet.
 
-`dialf devices share` on A exposes A's adb server; B reaches it and then uses stock tooling —
+`dialf devices share --android` on A exposes A's adb server; B reaches it and then uses stock tooling —
 `adb shell`, `install`, `logcat`, `push`/`pull` all behave as if the phone were plugged into B.
 
 Both machines need `dialf` (0.3.0 or newer):
@@ -20,7 +39,7 @@ B needs it only for the token route; the other two work with stock `adb` on B.
 
 ---
 
-## Quick version
+### Quick version
 
 ```sh
 # A — the machine with the phone
@@ -37,7 +56,7 @@ That is the whole thing on a trusted network. The rest of this guide is about th
 
 ---
 
-## Which route to take
+### Which route to take
 
 The share listens on `0.0.0.0:5939` by default and expires after an hour. What you choose is
 how B proves it's allowed in.
@@ -62,9 +81,9 @@ not mean no policy.
 
 ---
 
-## Route 2 — token over LAN / Netbird
+### Route 2 — token over LAN / Netbird
 
-### On A (phone attached)
+#### On A (phone attached)
 
 **1. Find the phone's serial**
 
@@ -115,7 +134,7 @@ Share several phones by repeating `--target`, or expose everything with `--all`.
 dialf devices share --android --status
 ```
 
-### On B (the machine that wants adb)
+#### On B (the machine that wants adb)
 
 **1. Open the connection** — leave this running, like an SSH tunnel:
 
@@ -142,7 +161,7 @@ Without the env var, pass `-H 127.0.0.1 -P 5038` to each command.
 
 ---
 
-## Route 1 — open share on a trusted network
+### Route 1 — open share on a trusted network
 
 ```sh
 # on A
@@ -159,7 +178,7 @@ adb devices
 A prints an unmissable warning when it starts an open share, because on the wrong network this
 hands the phone to anyone who can reach the port.
 
-## Route 3 — SSH tunnel (nothing on B, encrypted)
+### Route 3 — SSH tunnel (nothing on B, encrypted)
 
 Bind the share to loopback so only A itself can reach it:
 
@@ -182,7 +201,7 @@ of the other routes does on its own.
 
 ---
 
-## Expiry
+### Expiry
 
 Every share stops itself after `--expire-after` seconds — **one hour by default**. A share is a
 door held open; this is what closes it when you forget.
@@ -198,7 +217,7 @@ which is the thing expiry exists to prevent.
 
 ---
 
-## Tools that use an adb tunnel (scrcpy, flutter run, Android Studio)
+### Tools that use an adb tunnel (scrcpy, flutter run, Android Studio)
 
 Plain `adb` — `shell`, `install`, `logcat`, `push`, `pull` — works over a share with nothing
 extra. Tools that open a **tunnel** need one more step, and it is worth knowing why before you
@@ -224,7 +243,7 @@ ERROR: Server connection failed
 
 Note that the push succeeded — the share is fine; only the tunnel is in the wrong place.
 
-### Fix 1 — `--forward-port` (no SSH needed)
+#### Fix 1 — `--forward-port` (no SSH needed)
 
 ```sh
 # on A
@@ -238,7 +257,7 @@ scrcpy --tunnel-host=<A-address>
 That is the whole thing. Give the range and scrcpy needs no port flags at all — the two
 sections below explain why, and what to do if you insist on a single port.
 
-#### The flow, end to end
+##### The flow, end to end
 
 Two separate conversations, both started by B. A listens for both; B is the client in both.
 
@@ -283,7 +302,7 @@ invisible to it and shows up as a connection that goes nowhere.
 scrcpy talks to B's *own* adb server and reports `Could not find any ADB device` — even though
 `adb -H <A> -P 5939 devices` works, because that flag only redirects that one command.
 
-#### Why a range, and why it removes the port flags
+##### Why a range, and why it removes the port flags
 
 scrcpy takes the first free port in `--port` (default `27183:27199`). So the port `adb forward`
 opens is not fixed — if 27183 is busy on A, scrcpy moves to 27184.
@@ -316,7 +335,7 @@ machine that already authenticated on the adb port may use it. `--forward-port` 
 bind and is refused on a loopback share, where `adb forward` already owns `127.0.0.1:<port>`
 and Fix 2 applies instead.
 
-### Fix 2 — SSH tunnel the port
+#### Fix 2 — SSH tunnel the port
 
 If you would rather not open another port, tunnel it:
 
@@ -331,7 +350,7 @@ scrcpy --tunnel-port=27183
 
 Here `--tunnel-host` stays at its default (B's localhost), which SSH maps to A's loopback.
 
-### Fix 3 — skip the share for that tool
+#### Fix 3 — skip the share for that tool
 
 Put the phone on adb-over-WiFi and let B own it directly:
 
@@ -349,13 +368,13 @@ Needs B to reach the phone's own address. This takes dialf out of the picture fo
 
 ---
 
-## No cable: wireless debugging
+### No cable: wireless debugging
 
 Everything above assumes the phone is plugged into A. It doesn't have to be. With wireless
 debugging on, the DialF app tells dialfd the phone's adb port, and dialfd keeps the phone
 connected to A's adb server over Wi-Fi — so A can share it exactly as if it were plugged in.
 
-### One-time setup on A
+#### One-time setup on A
 
 1. **On the phone:** Settings → System → Developer options → **Wireless debugging** → on.
    Allow it on this network when asked.
@@ -394,7 +413,7 @@ connects a freshly paired phone under its mDNS name by itself):
 dialf devices share --android --target 192.168.1.40:41195
 ```
 
-### What each state means
+#### What each state means
 
 | `dialf devices` shows | What to do |
 |---|---|
@@ -410,7 +429,7 @@ dialf devices share --android --target 192.168.1.40:41195
 The state is re-checked on every heartbeat, so it can trail reality by up to ~30 s. When timing
 matters, `adb devices` is the truth.
 
-### Things to know
+#### Things to know
 
 **The port changes whenever wireless debugging is switched on** (and often after a reboot or a
 Wi-Fi change). dialfd follows it and reconnects on its own. **A share made with
@@ -431,7 +450,7 @@ is the service that needs the permission, and macOS asks the first time.
 **Several phones:** each reports its own port, found by matching its own IP, so phones on the
 same network never report each other's.
 
-## Why `dialf devices connect` exists
+### Why `dialf devices connect` exists
 
 `adb` cannot authenticate. `adb -H host -P port` opens a socket and immediately starts speaking
 the adb protocol — there is no hook for a handshake. So when the share issues a token,
@@ -443,7 +462,7 @@ handshake, so pointing the shim at one is refused with advice to use `adb` direc
 
 ---
 
-## What protects you
+### What protects you
 
 | Layer | What it stops |
 |---|---|
@@ -472,7 +491,7 @@ on an open share exactly as on a token-protected one.
 
 ---
 
-## Making it persistent on A
+### Making it persistent on A
 
 By default sharing is off and must be started each time, so an exposed port does not outlive
 the session that wanted it. To have it come back with the daemon:
@@ -491,7 +510,7 @@ config-started share is always an open one. If you want a token, start the share
 
 ---
 
-## Sharing more than one phone
+### Sharing more than one phone
 
 ```sh
 dialf devices share --android --target 4B2B1C --target 9F1E2D
@@ -504,7 +523,7 @@ which phone you reached.
 
 ---
 
-## Stopping
+### Stopping
 
 ```sh
 dialf devices share --android --stop      # closes the port, drops in-flight connections
@@ -514,7 +533,7 @@ On B, Ctrl+C the `dialf devices connect` process.
 
 ---
 
-## Gotchas
+### Gotchas
 
 - **Version skew.** The adb *client* kills and restarts a server whose version does not match.
   Through a share that attempt is blocked (you will see `host:kill is blocked`), so nothing
@@ -530,3 +549,81 @@ On B, Ctrl+C the `dialf devices connect` process.
 - **The shared port carries full device access.** Anyone who gets through every layer above can
   install apps, read `/sdcard`, and open a shell on a phone holding a live SIM. Treat the token
   like an SSH key.
+
+---
+
+## iPhone in a web browser (DialF Remote)
+
+iPhones have no `adb`. Instead `dialfd` serves a web page with the phone's screen and sound, where
+you can tap, swipe, type and press Home. The iPhone is attached by cable to a **Mac with Xcode**.
+
+### Set up once
+
+1. Install Xcode, open it once, and add your Apple account in Xcode → Settings → Accounts.
+2. On the iPhone, turn on Settings → Privacy & Security → Developer Mode.
+3. Attach the iPhone and run:
+
+```sh
+dialf devices ios-setup --target "Ann's iPhone"
+```
+
+This builds a small helper app, *DialF Remote*, and signs it for that iPhone; iOS lets a computer
+send touches only through such an app. The helper is WebDriverAgent with a small patch. Nothing
+is installed yet: the first share does that.
+
+- **With a free Apple account the signature lasts 7 days**, with a paid one a year. After that,
+  sharing says so; run the command again. Run it for each new iPhone too.
+- `--team` picks the Apple team that signs, needed only if Xcode knows several (DialF lists them).
+- `--bundle-id` sets the app's unique ID. By default DialF makes one from the team and reuses it.
+  Free accounts can create only a few, so an old one can be passed here.
+
+### Share
+
+`dialfd` must run as you (`dialf daemon`, or `dialf service install --user`): a system service
+can't use your Xcode account.
+
+```sh
+dialf devices share --ios --target "Ann's iPhone"   # prints the address to open
+dialf devices share --ios --status
+dialf devices share --ios --stop
+```
+
+The first time, the iPhone may ask you to trust the app (Settings → General → VPN & Device
+Management). It may also ask for its passcode to "Enable UI Automation"; enter it on the phone.
+macOS asks for Camera and Microphone access, which is how it offers the iPhone's screen and sound.
+
+### Several iPhones
+
+```sh
+dialf devices share --ios --target "Ann's iPhone" --target "Lab iPhone"
+dialf devices share --ios --all
+```
+
+They share one address, which lists them, and one pair of codes. `--all` covers the iPhones
+attached at that moment that are set up, and names any it leaves out. Starting a share replaces
+the one before, so name every phone you want. `ios-setup` also takes several `--target`s.
+
+Connected iPhones must have different names, because macOS identifies their screens only by name.
+
+### Who can use it
+
+Without `--token`, anyone who can reach the address can watch the screen, messages and codes
+included, and control the phone. With it, DialF prints two codes, once: one to view, one to view
+and control. Codes sign people in but don't encrypt anything, so off a trusted network use a VPN,
+or bind to loopback and tunnel:
+
+```sh
+dialf devices share --ios --target "Ann's iPhone" --bind 127.0.0.1:5940   # on the Mac
+ssh -L 5940:127.0.0.1:5940 <mac>                                          # elsewhere
+# then open http://localhost:5940
+```
+
+### Things to know
+
+- The iPhone shows an "Automation Running" overlay, and its status bar shows a placeholder time,
+  signal and battery. The page shows the real battery, and the real signal if the phone is also
+  in `bluetooth_phones`.
+- Video is the phone's own H.264, passed through without re-encoding. If USB video isn't available
+  the page falls back to slower pictures without sound; `--status` says why.
+- Sound is off until you click *Turn sound on*, because browsers require a click.
+- Restarting `dialfd` ends the share.

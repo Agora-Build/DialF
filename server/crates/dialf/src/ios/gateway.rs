@@ -36,13 +36,27 @@ pub struct Codes {
     pub control: String,
 }
 
-pub struct Gateway {
+/// One shared phone.
+pub struct Shown {
+    pub name: String,
     pub phone: Arc<Phone>,
     pub video: Arc<Video>,
-    /// `None`: open to anyone who can reach it.
-    pub codes: Option<Codes>,
-    /// Set when the phone is also linked over Bluetooth, the only source of its real signal.
+    /// Known when the phone is also linked over Bluetooth, the only source of its real signal.
     pub signal: Box<dyn Fn() -> Option<(bool, Option<i64>)> + Send + Sync>,
+}
+
+impl Shown {
+    pub fn state(&self) -> Value {
+        let note = self.phone.note.lock().unwrap().clone();
+        json!({"name": self.name, "ready": note.is_none(), "note": note, "video_problem": self.video.problem()})
+    }
+}
+
+/// With one phone, its page is at `/`. With several, `/` lists them and each is at `/1/`, `/2/`…
+pub struct Gateway {
+    phones: Arc<Vec<Shown>>,
+    /// `None`: open to anyone who can reach it.
+    codes: Option<Codes>,
     sessions: Mutex<HashMap<String, Role>>,
     names: Vec<String>,
     guess: tokio::sync::Mutex<()>,
@@ -79,21 +93,14 @@ fn reply(status: u16, body: Value) -> Reply {
 }
 
 impl Gateway {
-    pub fn new(
-        phone: Arc<Phone>,
-        video: Arc<Video>,
-        codes: Option<Codes>,
-        signal: impl Fn() -> Option<(bool, Option<i64>)> + Send + Sync + 'static,
-    ) -> Arc<Self> {
+    pub fn new(phones: Arc<Vec<Shown>>, codes: Option<Codes>) -> Arc<Self> {
         let mut names = vec!["localhost".to_string()];
         if let Some(me) = hostname() {
             names.extend([me.clone(), format!("{me}.local")]);
         }
         Arc::new(Self {
-            phone,
-            video,
+            phones,
             codes,
-            signal: Box::new(signal),
             sessions: Default::default(),
             names,
             guess: Default::default(),
@@ -125,23 +132,41 @@ impl Gateway {
         let mut stream = BufReader::new(stream);
         loop {
             let request = tokio::time::timeout(Duration::from_secs(30), read_request(&mut stream)).await?;
-            let request = match request? {
+            let mut request = match request? {
                 Ok(Some(r)) => r,
                 Ok(None) => return Ok(()),
                 Err(status) => return write_reply(&mut stream, reply(status, json!({})), false).await,
             };
-            if request.method == "GET" && matches!(request.path.as_str(), "/av" | "/stream") {
+            let shown = match self.route(&mut request.path) {
+                Ok(shown) => shown,
+                Err(()) => {
+                    write_reply(&mut stream, reply(404, json!({})), true).await?;
+                    continue;
+                }
+            };
+            if let (Some(shown), "GET", "/av" | "/stream") = (shown, request.method.as_str(), request.path.as_str()) {
                 if let Some(refused) = self.refuse(&request, Role::View) {
                     return write_reply(&mut stream, refused, false).await;
                 }
                 return match request.path.as_str() {
-                    "/av" => self.video.watch(stream.into_inner()).await,
-                    _ => self.jpeg(stream.into_inner()).await,
+                    "/av" => shown.video.watch(stream.into_inner()).await,
+                    _ => jpeg(&shown.phone, stream.into_inner()).await,
                 };
             }
-            let r = self.answer(request).await;
+            let r = self.answer(request, shown).await;
             write_reply(&mut stream, r, true).await?;
         }
+    }
+
+    /// Take the phone's number off the path. `None` is the list of phones.
+    fn route(&self, path: &mut String) -> Result<Option<&Shown>, ()> {
+        if let [only] = self.phones.as_slice() {
+            return Ok(Some(only));
+        }
+        let Some((number, rest)) = path[1..].split_once('/') else { return Ok(None) };
+        let shown = number.parse::<usize>().ok().and_then(|n| self.phones.get(n.checked_sub(1)?)).ok_or(())?;
+        *path = format!("/{rest}");
+        Ok(Some(shown))
     }
 
     /// An open share has no login, so a website that points its own DNS name here (DNS
@@ -182,7 +207,7 @@ impl Gateway {
         }
     }
 
-    async fn answer(&self, r: Request) -> Reply {
+    async fn answer(&self, r: Request, shown: Option<&Shown>) -> Reply {
         let empty = |status| reply(status, json!({}));
         match (r.method.as_str(), r.path.as_str()) {
             ("GET", "/") => match self.host_ok(&r) {
@@ -190,19 +215,24 @@ impl Gateway {
                 false => self.refuse(&r, Role::View).unwrap_or_else(|| empty(403)),
             },
             ("GET", "/me") => self.refuse(&r, Role::View).unwrap_or_else(|| {
-                let signal = (self.signal)();
-                let battery = *self.phone.battery.lock().unwrap();
-                reply(200, json!({
+                let mut me = json!({
                     "role": self.role(&r),
                     "auth": self.codes.is_some(),
-                    "h264": self.video.working(),
-                    "note": *self.phone.note.lock().unwrap(),
-                    "status": {
+                    "phones": self.phones.iter().map(Shown::state).collect::<Vec<_>>(),
+                });
+                if let Some(s) = shown {
+                    let signal = (s.signal)();
+                    let battery = *s.phone.battery.lock().unwrap();
+                    me["name"] = json!(s.name);
+                    me["h264"] = json!(s.video.working());
+                    me["note"] = json!(*s.phone.note.lock().unwrap());
+                    me["status"] = json!({
                         "service": signal.map(|s| s.0),
                         "signal": signal.and_then(|s| s.1),
                         "battery": battery.map(|(percent, charging)| json!({"percent": percent, "charging": charging})),
-                    },
-                }))
+                    });
+                }
+                reply(200, me)
             }),
             ("POST", "/login" | "/input") => {
                 let own = r.headers.get("host").map(|h| format!("http://{h}"));
@@ -222,10 +252,11 @@ impl Gateway {
                 let Some(input) = serde_json::from_slice::<Input>(&r.body).ok().filter(Input::valid) else {
                     return empty(400);
                 };
-                match self.phone.act(input).await {
+                let Some(shown) = shown else { return empty(404) };
+                match shown.phone.act(input).await {
                     Ok(()) => empty(200),
                     Err(e) => {
-                        tracing::warn!("iPhone share: input failed: {e:#}");
+                        tracing::warn!(phone = %shown.name, "iPhone share: input failed: {e:#}");
                         empty(502)
                     }
                 }
@@ -255,31 +286,32 @@ impl Gateway {
         Reply { cookie: Some(cookie), ..reply(200, json!({"role": role})) }
     }
 
-    /// The helper's own JPEG stream: slower and silent, for when USB video is not available.
-    async fn jpeg(&self, mut to: TcpStream) -> anyhow::Result<()> {
-        let mut from = match self.phone.link.open(MJPEG).await {
-            Ok(s) => BufReader::new(s),
-            Err(_) => return write_reply(&mut to, reply(502, json!({})), false).await,
-        };
-        from.write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n").await?;
-        let mut kind = "multipart/x-mixed-replace".to_string();
-        loop {
-            let mut line = String::new();
-            let n = (&mut from).take(4096).read_line(&mut line).await?;
-            let line = line.trim();
-            if n == 0 || line.is_empty() {
-                break;
-            }
-            if let Some((k, v)) = line.split_once(':') {
-                if k.eq_ignore_ascii_case("content-type") {
-                    kind = v.trim().into();
-                }
+}
+
+/// The helper's own JPEG stream: slower and silent, for when USB video is not available.
+async fn jpeg(phone: &Phone, mut to: TcpStream) -> anyhow::Result<()> {
+    let mut from = match phone.link.open(MJPEG).await {
+        Ok(s) => BufReader::new(s),
+        Err(_) => return write_reply(&mut to, reply(502, json!({})), false).await,
+    };
+    from.write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n").await?;
+    let mut kind = "multipart/x-mixed-replace".to_string();
+    loop {
+        let mut line = String::new();
+        let n = (&mut from).take(4096).read_line(&mut line).await?;
+        let line = line.trim();
+        if n == 0 || line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-type") {
+                kind = v.trim().into();
             }
         }
-        to.write_all(stream_head(&kind).as_bytes()).await?;
-        tokio::io::copy(&mut from, &mut to).await?;
-        Ok(())
     }
+    to.write_all(stream_head(&kind).as_bytes()).await?;
+    tokio::io::copy(&mut from, &mut to).await?;
+    Ok(())
 }
 
 fn stream_head(kind: &str) -> String {
@@ -572,14 +604,25 @@ mod tests {
         (Link::Tcp(addr), seen)
     }
 
-    async fn gateway(auth: bool) -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>, Arc<Gateway>) {
+    async fn shown(name: &str) -> (Shown, Arc<Mutex<Vec<String>>>) {
         let (link, seen) = fake_phone().await;
+        let signal = Box::new(|| Some((true, Some(3))));
+        (Shown { name: name.into(), phone: Phone::new(link), video: Default::default(), signal }, seen)
+    }
+
+    async fn gateway(auth: bool) -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>, Arc<Gateway>) {
+        let (one, seen) = shown("One").await;
+        let (at, g) = serve(vec![one], auth).await;
+        (at, seen, g)
+    }
+
+    async fn serve(phones: Vec<Shown>, auth: bool) -> (std::net::SocketAddr, Arc<Gateway>) {
         let codes = auth.then(|| Codes { view: "VIEW".into(), control: "CTRL".into() });
-        let g = Gateway::new(Phone::new(link), Default::default(), codes, || Some((true, Some(3))));
+        let g = Gateway::new(Arc::new(phones), codes);
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
         tokio::spawn(g.clone().serve(l));
-        (addr, seen, g)
+        (addr, g)
     }
 
     /// Send one request; the reply's status and all of its text.
@@ -653,6 +696,30 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
         assert_eq!(ask(at, "POST /input", &(cookies[1].clone() + JSON), home).await.0, 200);
         assert_eq!(*seen.lock().unwrap(), ["/wda/homescreen {}"]);
+    }
+
+    #[tokio::test]
+    async fn several_phones_share_one_address_but_not_their_input() {
+        let ((a, seen_a), (b, seen_b)) = (shown("A").await, shown("B").await);
+        let (at, _g) = serve(vec![a, b], true).await;
+        let (_, r) = ask(at, "POST /login", JSON, r#"{"code":"CTRL"}"#).await;
+        let c = r.split("Set-Cookie: ").nth(1).unwrap().split(';').next().unwrap();
+        let cookie = format!("Cookie: {c}\r\n");
+        let (_, list) = ask(at, "GET /me", &cookie, "").await;
+        assert!(list.contains(r#""name":"A""#) && list.contains(r#""name":"B""#) && !list.contains("h264"), "{list}");
+        let (status, me) = ask(at, "GET /2/me", &cookie, "").await;
+        assert!(status == 200 && me.contains(r#""h264":true"#), "one sign-in covers all: {me}");
+        assert_eq!(ask(at, "GET /2/", "", "").await.0, 200);
+        assert_eq!(ask(at, "GET /2/me", "", "").await.0, 401);
+        assert_eq!(ask(at, "GET /2/av", "", "").await.0, 401);
+
+        let (h, home) = (cookie + JSON, r#"{"type":"home"}"#);
+        assert_eq!(ask(at, "POST /2/input", &h, home).await.0, 200);
+        assert_eq!((seen_a.lock().unwrap().len(), seen_b.lock().unwrap().len()), (0, 1));
+        for path in ["/input", "/0/input", "/3/input", "/x/input", "/1/2/input"] {
+            assert_eq!(ask(at, &format!("POST {path}"), &h, home).await.0, 404, "{path}");
+        }
+        assert_eq!((seen_a.lock().unwrap().len(), seen_b.lock().unwrap().len()), (0, 1));
     }
 
     #[tokio::test]

@@ -251,7 +251,6 @@ impl Phone {
 
     /// Keep the helper answering until `stop` changes, then end it if we started it.
     pub async fn supervise(self: Arc<Self>, helper: Helper, udid: String, mut stop: tokio::sync::watch::Receiver<bool>) {
-        reap_orphans(&helper).await;
         let mut child: Option<tokio::process::Child> = None;
         tokio::select! {
             () = self.keep_running(&helper, &udid, &mut child) => {}
@@ -298,11 +297,15 @@ impl Phone {
 
     async fn start(&self, helper: &Helper, udid: &str, slot: &mut Option<tokio::process::Child>) -> anyhow::Result<()> {
         helper.check(udid)?;
-        let log = helper.dir.join("run.log");
+        let log = helper.dir.join(format!("run-{udid}.log"));
         let out = std::fs::File::create(&log).with_context(|| format!("write {}", log.display()))?;
         let mut cmd = helper.xcodebuild("test-without-building", udid);
         // On a failure Xcode would otherwise spend a minute gathering logs from the phone.
         cmd.args(["-collect-test-diagnostics", "never"]);
+        // Its default name has only the time in it, so phones started together would collide.
+        let results = helper.dir.join(format!("run-{udid}.xcresult"));
+        let _ = std::fs::remove_dir_all(&results);
+        cmd.arg("-resultBundlePath").arg(&results);
         cmd.stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out).kill_on_drop(true);
         let child = slot.insert(cmd.spawn().context("start xcodebuild")?);
         let began = Instant::now();
@@ -326,7 +329,7 @@ impl Phone {
 
 /// A dialfd that was killed leaves its xcodebuild behind, still running the helper. End it, or
 /// nothing would stop that helper when this share ends.
-async fn reap_orphans(helper: &Helper) {
+pub async fn reap_orphans(helper: &Helper) {
     let Ok(ps) = tokio::process::Command::new("ps").args(["-axo", "pid=,ppid=,command="]).output().await else {
         return;
     };

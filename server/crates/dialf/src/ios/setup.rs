@@ -67,7 +67,7 @@ impl Helper {
     }
 }
 
-pub async fn run(phone: &Iphone, team: Option<String>, bundle_id: Option<String>) -> anyhow::Result<()> {
+pub async fn run(phones: &[Iphone], team: Option<String>, bundle_id: Option<String>) -> anyhow::Result<()> {
     let dir = wda::helper_dir()?;
     std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
     anyhow::ensure!(
@@ -89,29 +89,34 @@ pub async fn run(phone: &Iphone, team: Option<String>, bundle_id: Option<String>
 
     println!("Getting WebDriverAgent…");
     fetch(&dir).await?;
-    println!("Building DialF Remote for {} (a few minutes the first time)…", phone.name);
     let log = dir.join("build.log");
-    let out = std::fs::File::create(&log)?;
-    let status = helper
-        .xcodebuild("build-for-testing", &phone.udid)
-        .args(["-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration", "CODE_SIGN_STYLE=Automatic"])
-        .stdin(Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(out)
-        .status()
-        .await?;
-    if !status.success() {
-        let why = wda::explain(&wda::tail(&log)).unwrap_or_else(|| "the build failed".into());
-        anyhow::bail!("{why}\n(full log: {})", log.display());
+    // One at a time: each registers its phone with Apple, and the last signature covers them all.
+    for phone in phones {
+        println!("Building DialF Remote for {} (a few minutes the first time)…", phone.name);
+        let out = std::fs::File::create(&log)?;
+        let status = helper
+            .xcodebuild("build-for-testing", &phone.udid)
+            .args(["-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration", "CODE_SIGN_STYLE=Automatic"])
+            .stdin(Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out)
+            .status()
+            .await?;
+        if !status.success() {
+            let why = wda::explain(&wda::tail(&log)).unwrap_or_else(|| "the build failed".into());
+            anyhow::bail!("{}: {why}\n(full log: {})", phone.name, log.display());
+        }
     }
     rename(&helper).await?;
-    helper.check(&phone.udid)?;
+    for phone in phones {
+        helper.check(&phone.udid).with_context(|| phone.name.clone())?;
+    }
     std::fs::write(dir.join("setup.json"), serde_json::to_vec_pretty(&helper)?)?;
     println!(
-        "Done. Next: dialf devices share --ios --target \"{}\"\n\
+        "Done. Next: dialf devices share --ios{}\n\
          The first time, the iPhone may ask you to trust the app: Settings → General → VPN & Device Management.\n\
          With a free Apple account the signature lasts 7 days; run this command again after that.",
-        phone.name
+        phones.iter().map(|p| format!(" --target \"{}\"", p.name)).collect::<String>()
     );
     Ok(())
 }

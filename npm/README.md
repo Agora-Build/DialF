@@ -81,9 +81,12 @@ dialf devices share --android --target <serial> [--token]        # share one wit
 dialf devices share --android --target <serial> --forward-port 27183-27199  # + tunnel ports (scrcpy)
 dialf devices share --android --status | --stop
 dialf devices connect <host> --token <dvs_...>         # reach a token-protected share
+
+dialf devices ios-setup --target "<iPhone name>"       # once; needs a Mac with Xcode
+dialf devices share --ios --target "<iPhone name>"     # an iPhone's screen as a web page
 ```
 
-## Sharing a phone with another machine
+## Sharing an Android phone with another machine
 
 The phone is plugged into machine **A**; you want `adb` on machine **B**. `dialf devices share`
 exposes A's adb server, so B can run `adb shell`, `install`, `logcat`, `push`/`pull` as if the

@@ -1066,17 +1066,24 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
         ControlOp::ShareStart { profile, bind, targets, all, token, expire_after, forward_ports }
             if is_ios(&profile) =>
         {
-            let [target] = targets.as_slice() else {
-                anyhow::bail!("name one iPhone with --target");
-            };
-            anyhow::ensure!(!all && forward_ports.is_empty(), "--all and --forward-port are for Android");
+            anyhow::ensure!(forward_ports.is_empty(), "--forward-port is for Android");
+            anyhow::ensure!(!(all && !targets.is_empty()), "name iPhones or share all, not both");
             let mut slot = state.ios_share.lock().await;
             let expire = expire_after.unwrap_or(crate::share::DEFAULT_EXPIRE_AFTER);
-            let codes =
-                crate::ios::start(state.registry.clone(), target, bind.as_deref(), token, expire, &mut slot).await?;
+            let started = crate::ios::start(
+                state.registry.clone(),
+                &targets,
+                all,
+                bind.as_deref(),
+                token,
+                expire,
+                &mut slot,
+            )
+            .await?;
             let mut data = slot.as_ref().map(|s| s.status()).unwrap_or_default();
             // The only time these are ever readable. Not stored, not logged.
-            if let Some((view, control)) = codes {
+            data["skipped"] = json!(started.skipped);
+            if let Some((view, control)) = started.codes {
                 data["codes"] = json!({ "view": view, "control": control });
             }
             Ok(ok_data(&id, data))

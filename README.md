@@ -281,6 +281,7 @@ dialf devices connect <host> --token <dvs_…>   # reach a token-protected share
 
 dialf devices ios-setup --target "<iPhone name>" [--team <id>] [--bundle-id <id>]   # once
 dialf devices share --ios --target "<iPhone name>" [--token] [--expire-after <s>] [--bind <addr>]
+dialf devices share --ios --all                # every attached iPhone that is set up
 dialf devices share --ios --list | --status | --stop
 ```
 
@@ -349,9 +350,9 @@ The full guide — finding the socket in every install mode, inbound calls, ever
 deployment: [`docs/INTEGRATION.md`](docs/INTEGRATION.md). Field reference:
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
-## Sharing a phone with another machine
+## Sharing an Android phone with another machine
 
-The phone is plugged into machine **A**; you want `adb` on machine **B**. `dialf devices share`
+The phone is plugged into machine **A**; you want `adb` on machine **B**. `dialf devices share --android`
 exposes A's adb server so B can run `adb shell`, `install`, `logcat`, `push`/`pull` as if the
 phone were plugged into B. Useful on a LAN or a Netbird/Tailscale/VPN overlay.
 
@@ -494,25 +495,17 @@ bt-ddeeff            Ann's iPhone     bluetooth        seen 3s ago   idle
 ## iPhone screen sharing (DialF Remote)
 
 See, hear and control an iPhone from any web browser. The iPhone needs a cable to a **Mac with
-Xcode**; `dialfd` must run as you, not as a system service.
+Xcode**, signed in to an Apple account (a free one works, but needs `ios-setup` every 7 days).
 
 ```sh
 dialf devices ios-setup --target "Ann's iPhone"        # once; builds and signs the helper app
 dialf devices share --ios --target "Ann's iPhone"      # prints the address to open
-dialf devices share --ios --status | --stop | --list
 ```
 
-- Setup signs the helper with the Apple account in Xcode (Settings → Accounts). **With a free
-  account the signature lasts 7 days**; run it again after that. The iPhone needs Developer Mode,
-  and may ask you to trust the app and to enter its passcode ("Enable UI Automation").
-- Like Android sharing, it is **open to the network by default** and closes after an hour. Add
-  `--token` for two codes, one to view and one to control. Nothing is encrypted, so off a trusted
-  network use a VPN or SSH tunnel.
-- Video is the phone's own H.264, passed through untouched; macOS asks for Camera and Microphone
-  access for it. Without that, the page falls back to slower pictures with no sound.
-- While sharing, the iPhone shows an "Automation Running" overlay, and its status bar shows a
-  placeholder time, signal and battery. The page shows the real battery, and the real signal if
-  the phone is also in `bluetooth_phones`.
+Repeat `--target` for several iPhones, or use `--all`. As with Android, the share is **open to the
+network by default** and closes after an hour; `--token` adds separate codes to view and to
+control. Setup, several phones, security and limits:
+[`docs/DEVICE_SHARING.md`](docs/DEVICE_SHARING.md#iphone-in-a-web-browser-dialf-remote).
 
 ## How It Works
 

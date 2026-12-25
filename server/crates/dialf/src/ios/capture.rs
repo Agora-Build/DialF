@@ -212,10 +212,15 @@ fn find(name: &str) -> Option<Retained<AnyObject>> {
         let list: Retained<AnyObject> =
             msg_send_id![class!(AVCaptureDevice), devicesWithMediaType: &*nsstring("muxx")];
         let n: usize = msg_send![&list, count];
-        (0..n).map(|i| -> Retained<AnyObject> { msg_send_id![&list, objectAtIndex: i] }).find(|d| {
+        let mut found = (0..n).map(|i| -> Retained<AnyObject> { msg_send_id![&list, objectAtIndex: i] }).filter(|d| {
             let n: Retained<AnyObject> = msg_send_id![d, localizedName];
             crate::bluetooth::same_name(&text(&n), name)
-        })
+        });
+        let first = found.next();
+        if found.next().is_some() {
+            fail("two connected iPhones have this name — rename one or unplug it");
+        }
+        first
     }
 }
 

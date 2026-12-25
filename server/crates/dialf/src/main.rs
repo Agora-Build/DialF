@@ -214,8 +214,8 @@ enum DevicesAction {
     ///
     /// Every use names one of the two, --list, --status and --stop included.
     ///
-    /// Name what to expose with `--target`: Android serials (repeatable; `--all` for every one),
-    /// or one iPhone's name.
+    /// Name what to expose with `--target`, once per phone, or use `--all`. Several iPhones share
+    /// one web address, which lists them.
     ///
     /// Without `--token` the share is open to anyone who can reach it — fine on a trusted or
     /// overlay network, not on one you don't control. With `--token`, adb clients must connect
@@ -232,14 +232,16 @@ enum DevicesAction {
         ///
         /// Needs a Mac with Xcode, the iPhone on a cable, and `dialf devices ios-setup` run
         /// once.
-        #[arg(long, conflicts_with_all = ["all", "forward_ports"])]
+        #[arg(long, conflicts_with_all = ["forward_ports"])]
         ios: bool,
-        /// Device serial to expose, as `adb devices` reports it (repeat for several), or
-        /// with --ios the iPhone's name.
+        /// Phone to expose; repeat for several. Android: its serial, as `adb devices` reports
+        /// it. iPhone: its name.
         #[arg(long = "target", value_name = "SERIAL|NAME")]
         targets: Vec<String>,
-        /// Expose every Android phone attached to this computer, including ones plugged in
-        /// later, instead of naming them with --target.
+        /// Expose every phone attached to this computer instead of naming them with --target.
+        ///
+        /// Android: also those plugged in later. iPhones: those attached now that
+        /// `dialf devices ios-setup` has been run for.
         #[arg(long, conflicts_with = "targets")]
         all: bool,
         /// Require a secret: one token for adb; for an iPhone two codes, to view or to control.
@@ -277,9 +279,9 @@ enum DevicesAction {
     ///
     /// Uses the Apple account in Xcode. With a free account, repeat it every 7 days.
     IosSetup {
-        /// The iPhone's name; it must be on a cable.
-        #[arg(long, value_name = "NAME")]
-        target: String,
+        /// The iPhone's name; it must be on a cable. Repeat for several.
+        #[arg(long = "target", value_name = "NAME", required = true)]
+        targets: Vec<String>,
         /// Apple team ID, when Xcode knows several.
         #[arg(long)]
         team: Option<String>,
@@ -838,7 +840,7 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
                 if targets.is_empty() && !all {
                     print_attachable_devices(&socket, profile).await;
                     if ios {
-                        anyhow::bail!("name the iPhone with --target <name>");
+                        anyhow::bail!("name what to share with --target <name>, or pass --all");
                     }
                     anyhow::bail!("name what to share with --target <serial>, or pass --all");
                 }
@@ -869,9 +871,9 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
             print_share_result(resp.data.as_ref());
             Ok(())
         }
-        DevicesAction::IosSetup { target, team, bundle_id } => {
-            let phone = dialf::ios::find(&target).await?;
-            dialf::ios::setup::run(&phone, team, bundle_id).await
+        DevicesAction::IosSetup { targets, team, bundle_id } => {
+            let phones = dialf::ios::find(&targets).await?;
+            dialf::ios::setup::run(&phones, team, bundle_id).await
         }
         DevicesAction::Connect { host, token, bind } => {
             let target = dialf::share::client::target_addr(&host, Profile::Adb)?;
@@ -997,7 +999,12 @@ async fn print_ios_share(socket: &Path, d: serde_json::Value, started: bool) -> 
     let hosts: Vec<String> =
         d["addresses"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(String::from).collect();
     let host = pick_host(bind, &hosts);
-    println!("sharing {} — open http://{host}:{port}", d["targets"][0].as_str().unwrap_or("the iPhone"));
+    let phones = |d: &serde_json::Value| d["phones"].as_array().cloned().unwrap_or_default();
+    let names: Vec<String> = phones(&d).iter().filter_map(|p| p["name"].as_str()).map(String::from).collect();
+    println!("sharing {} — open http://{host}:{port}", names.join(", "));
+    for s in d["skipped"].as_array().into_iter().flatten().filter_map(|s| s.as_str()) {
+        println!("  not shared — {s}");
+    }
     if host != bind.rsplit_once(':').map_or(bind, |b| b.0) && hosts.len() > 1 {
         println!("  (also reachable at {})", hosts[1..].join(", "));
     }
@@ -1008,7 +1015,7 @@ async fn print_ios_share(socket: &Path, d: serde_json::Value, started: bool) -> 
     }
     if d["public"] == true && d["auth"] == false {
         println!(
-            "\n  OPEN SHARE — anyone who can reach {host}:{port} can watch this iPhone's screen, including\n  \
+            "\n  OPEN SHARE — anyone who can reach {host}:{port} can watch what is shared here, including\n  \
              messages and codes, and control it. Safe only on a network you trust (VPN/Netbird).\n  \
              Otherwise stop it and re-share with --token."
         );
@@ -1019,29 +1026,29 @@ async fn print_ios_share(socket: &Path, d: serde_json::Value, started: bool) -> 
         );
     }
     println!();
-    let (mut now, mut said) = (d, String::new());
+    let (mut now, mut said) = (d, vec![String::new(); names.len()]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
     loop {
         if now["running"] != true {
             anyhow::bail!("the share ended");
         }
-        if now["ready"] == true {
-            println!("  phone: ready");
-            break;
+        for ((p, name), said) in phones(&now).iter().zip(&names).zip(&mut said) {
+            let note = p["note"].as_str().unwrap_or("ready");
+            if note != said {
+                println!("  {name}: {note}");
+                *said = note.to_string();
+            }
         }
-        let note = now["note"].as_str().unwrap_or_default().to_string();
-        if note != said {
-            println!("  phone: {note}");
-            said = note;
-        }
-        if !started || std::time::Instant::now() > deadline {
+        if now["ready"] == true || !started || std::time::Instant::now() > deadline {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         now = call(socket, ControlOp::ShareStatus { profile: Some("ios".into()) }).await?.data.unwrap_or_default();
     }
-    if let Some(p) = now["video_problem"].as_str() {
-        println!("  video: using slower pictures without sound — {p}");
+    for p in phones(&now) {
+        if let (Some(name), Some(why)) = (p["name"].as_str(), p["video_problem"].as_str()) {
+            println!("  {name}: using slower pictures without sound — {why}");
+        }
     }
     Ok(())
 }
@@ -2149,7 +2156,8 @@ mod tests {
         }
         assert!(ok("--ios --target X"));
         assert!(!ok("--ios --android --target X"));
-        assert!(!ok("--ios --all"));
+        assert!(ok("--ios --all"));
+        assert!(ok("--ios --target X --target Y"));
         assert!(!ok("--all --target X"));
     }
 }

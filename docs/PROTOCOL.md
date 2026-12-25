@@ -76,10 +76,13 @@ MMI codes return an error.
 ### iPhone screen sharing
 
 `share.start`, `share.devices`, `share.stop` and `share.status` act on the iPhone share when given
-`"profile": "ios"`; it is separate from the adb share. `share.start` takes one name in `targets`,
-and `bind`, `token` and `expire_after`. It answers before the phone is ready: poll `share.status`
-until `ready` is true; until then `note` says what is happening. `video_problem` says why the page
-fell back to pictures without sound. With `token`, the reply to `share.start` carries
+`"profile": "ios"`; it is separate from the adb share. `share.start` takes iPhone names in
+`targets`, or `all`, plus `bind`, `token` and `expire_after`. It answers before the phones are
+ready: poll `share.status` until `ready` is true. `phones` has one entry per phone,
+`{name, ready, note, video_problem}`: `note` says what is happening until it is ready, and
+`video_problem` why its page fell back to pictures without sound. One phone's page is at `/`; with
+several, `/` lists them and they are at `/1/`, `/2/`… in that order. After `all`, `skipped` says
+which connected phones were left out, and why. With `token`, the reply to `share.start` carries
 `codes: {view, control}`, once.
 
 ### Wireless adb

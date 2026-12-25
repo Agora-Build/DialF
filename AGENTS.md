@@ -311,6 +311,10 @@ GitHub release. Verify with `npm view @agora-build/dialf version` and
 - **Starting or stopping video resets the phone's USB link** for a few seconds. So video starts
   first and runs for the whole share, a silent helper gets 15 s before it is restarted, and the
   first capture failure is retried quietly.
+- **macOS names a screen after the phone and gives no UDID**, so two connected iPhones with one name
+  can't be told apart; sharing refuses them rather than risk showing the wrong phone.
+- Several phones share one gateway (`/1/`, `/2/`…); the page's URLs are relative for that reason.
+  Only ever run with one real phone so far; the rest is covered by tests.
 - **"Timed out while enabling automation mode"** means the phone was showing a passcode prompt.
 - Always pass `-collect-test-diagnostics never`, or a failed start gathers device logs for a minute.
 - A killed dialfd leaves `xcodebuild` running (no SIGTERM handler); the next share ends it.
