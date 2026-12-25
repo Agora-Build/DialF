@@ -319,6 +319,9 @@ GitHub release. Verify with `npm view @agora-build/dialf version` and
 - Always pass `-collect-test-diagnostics never`, or a failed start gathers device logs for a minute.
 - A killed dialfd leaves `xcodebuild` running (no SIGTERM handler); the next share ends it.
 - **Join WDA's session, never create one** if it has one: creating closes the app it had opened.
+- **WebDriverAgent is pinned by hash** (`setup.rs`); it releases several times a week, so update only
+  on purpose, and try touch, typing and video on a real iPhone first. Any change to the pin or the
+  patch makes `share --ios` ask users to run `ios-setup` again.
 - `direct-touch.patch` adds `/dialf/touch`: stock `/actions` makes accessibility queries before
   each touch, which are slow and slower still during capture. Portrait only.
 - The SPS is rewritten to declare no frame reordering; otherwise browsers buffer ~240 ms.

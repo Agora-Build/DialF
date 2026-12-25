@@ -572,7 +572,8 @@ send touches only through such an app. The helper is WebDriverAgent with a small
 is installed yet: the first share does that.
 
 - **With a free Apple account the signature lasts 7 days**, with a paid one a year. After that,
-  sharing says so; run the command again. Run it for each new iPhone too.
+  sharing says so; run the command again. Run it for each new iPhone too, and when sharing says
+  the helper was built by another version of DialF (after some upgrades).
 - **Names work in any language, emoji included.** Straight and curly quotes count as the same;
   capitals must match. If the name contains `$`, `` ` ``, `!` or `"`, put it in single quotes, or
   use the iPhone's UDID instead: `dialf devices share --ios --list` shows both.

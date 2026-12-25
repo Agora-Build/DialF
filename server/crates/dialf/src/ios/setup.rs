@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::Context;
-use sha2::{Digest, Sha512};
+use sha2::{Digest, Sha256, Sha512};
 use tokio::process::Command;
 
 use super::mux::Iphone;
@@ -23,6 +23,15 @@ pub struct Helper {
     pub dir: PathBuf,
     pub team: String,
     pub bundle_id: String,
+    /// [`source_id`] of the DialF that built it; empty if that was before this was recorded.
+    #[serde(default)]
+    pub built_from: String,
+}
+
+/// Changes whenever the source or our patch does, so nobody has to remember a version number.
+fn source_id() -> String {
+    let all = Sha256::new().chain_update(SOURCE_SHA512).chain_update(PATCH).finalize();
+    format!("{all:x}")[..16].to_string()
 }
 
 impl Helper {
@@ -50,11 +59,15 @@ impl Helper {
         self.dir.join("dd/Build/Products/Debug-iphoneos/WebDriverAgentRunner-Runner.app")
     }
 
-    /// Whether the signature still covers this phone.
+    /// Whether the helper is this DialF's own, and its signature still covers this phone.
     pub fn check(&self, udid: &str) -> anyhow::Result<()> {
         let again = "run `dialf devices ios-setup --target <iPhone name>`";
         let profile = std::fs::read(self.app().join("embedded.mobileprovision"))
             .with_context(|| format!("the iPhone helper is not built — {again}"))?;
+        anyhow::ensure!(
+            self.built_from == source_id(),
+            "the iPhone helper was built by another version of DialF — {again} again"
+        );
         let profile = String::from_utf8_lossy(&profile);
         let expires = profile
             .split_once("<key>ExpirationDate</key>")
@@ -85,7 +98,7 @@ pub async fn run(phones: &[Iphone], team: Option<String>, bundle_id: Option<Stri
         .unwrap_or_else(|| format!("build.agora.dialf.t{}", team.to_lowercase()));
     let ok = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
     anyhow::ensure!(bundle_id.contains('.') && bundle_id.chars().all(ok), "`{bundle_id}` is not a bundle ID");
-    let helper = Helper { dir: dir.clone(), team, bundle_id };
+    let helper = Helper { dir: dir.clone(), team, bundle_id, built_from: source_id() };
 
     println!("Getting WebDriverAgent…");
     fetch(&dir).await?;
@@ -224,7 +237,7 @@ mod tests {
     #[test]
     fn a_signature_must_be_current_and_for_this_phone() {
         let dir = std::env::temp_dir().join(format!("dialf-helper-{}", std::process::id()));
-        let helper = Helper { dir: dir.clone(), team: "T".into(), bundle_id: "a.b".into() };
+        let helper = Helper { dir: dir.clone(), team: "T".into(), bundle_id: "a.b".into(), built_from: source_id() };
         assert!(helper.check("U1").unwrap_err().to_string().contains("not built"));
         std::fs::create_dir_all(helper.app()).unwrap();
         let write = |date: &str| {
@@ -236,6 +249,12 @@ mod tests {
         write("2999-01-01T00:00:00Z");
         assert!(helper.check("U1").is_ok());
         assert!(helper.check("U2").unwrap_err().to_string().contains("not signed for this"));
+
+        // Set up before versions were recorded: still readable, since setup reuses the bundle ID.
+        std::fs::write(dir.join("setup.json"), r#"{"team":"T","bundle_id":"a.b"}"#).unwrap();
+        let old = Helper::load(&dir).unwrap();
+        assert_eq!(old.bundle_id, "a.b");
+        assert!(old.check("U1").unwrap_err().to_string().contains("another version of DialF"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
