@@ -1,0 +1,58 @@
+--- a/WebDriverAgentLib/Commands/FBTouchActionCommands.m
++++ b/WebDriverAgentLib/Commands/FBTouchActionCommands.m
+@@ -11,6 +11,9 @@
+ #import "FBRoute.h"
+ #import "FBRouteRequest.h"
+ #import "FBSession.h"
++#import "FBXCTestDaemonsProxy.h"
++#import "XCPointerEventPath.h"
++#import "XCSynthesizedEventRecord.h"
+ #import "XCUIApplication+FBTouchAction.h"
+ 
+ @implementation FBTouchActionCommands
+@@ -22,6 +25,9 @@
+   return
+   @[
+     [[FBRoute POST:@"/actions"] respondWithTarget:self action:@selector(handlePerformW3CTouchActions:)],
++#if !TARGET_OS_TV && !TARGET_OS_WATCH
++    [[FBRoute POST:@"/dialf/touch"].withoutSession respondWithTarget:self action:@selector(handleDirectTouch:)],
++#endif
+   ];
+ }
+ 
+@@ -38,4 +44,35 @@
+   return FBResponseWithOK();
+ }
+ 
++#if !TARGET_OS_TV && !TARGET_OS_WATCH
++// Portrait only. Skips the app, layout and orientation lookups /actions makes before each touch:
++// they are accessibility queries, and they slow down further while USB screen capture runs.
+++ (id<FBResponsePayload>)handleDirectTouch:(FBRouteRequest *)request
++{
++  double v[5];
++  NSArray<NSString *> *keys = @[@"x", @"y", @"x2", @"y2", @"duration"];
++  for (NSUInteger i = 0; i < keys.count; i++) {
++    id n = request.arguments[keys[i]];
++    if (![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue]) || [n doubleValue] < 0
++        || [n doubleValue] > (i == 4 ? 5 : 5000)) {
++      return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:[NSString stringWithFormat:@"Bad '%@'", keys[i]]
++                                                                         traceback:nil]);
++    }
++    v[i] = [n doubleValue];
++  }
++  XCPointerEventPath *path = [[XCPointerEventPath alloc] initForTouchAtPoint:CGPointMake(v[0], v[1]) offset:0];
++  if (!(v[0] == v[2] && v[1] == v[3])) {
++    [path moveToPoint:CGPointMake(v[2], v[3]) atOffset:v[4]];
++  }
++  [path liftUpAtOffset:v[4]];
++  XCSynthesizedEventRecord *event = [[XCSynthesizedEventRecord alloc] initWithName:@"DialF touch"
++                                                              interfaceOrientation:UIInterfaceOrientationPortrait];
++  [event addPointerEventPath:path];
++  NSError *error;
++  return [FBXCTestDaemonsProxy synthesizeEventWithRecord:event error:&error]
++    ? FBResponseWithOK()
++    : FBResponseWithUnknownError(error);
++}
++#endif
++
+ @end

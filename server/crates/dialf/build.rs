@@ -13,7 +13,7 @@ fn main() {
         }
     }
 
-    // macOS: embed an Info.plist with the Microphone usage description. tccd wants a usage
+    // macOS: embed an Info.plist with the Microphone, Camera and Bluetooth usage descriptions. tccd wants a usage
     // string before it will show the consent dialog for our explicit request (see
     // audio/mic_permission.rs) — a bare CLI binary has nowhere else to carry one. No
     // CFBundleIdentifier on purpose: TCC keeps keying the grant by binary path.
@@ -29,6 +29,10 @@ fn main() {
   <string>dialf</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>DialF records call audio from the sound card (or virtual audio device) to run scripted phone calls.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>DialF shows a connected iPhone's screen while you share it. macOS counts that as a camera.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>DialF answers, places and ends calls on the paired phones named in its config.</string>
 </dict>
 </plist>
 "#,

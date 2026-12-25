@@ -44,11 +44,30 @@ pub struct Config {
     /// runs that job (which should begin with `call.answer`). Relative job paths resolve
     /// against this config file's directory.
     pub autoanswer: BTreeMap<String, Option<String>>,
+    /// Paired phones, by Bluetooth name, whose calls and texts to drive over Bluetooth
+    /// (for iPhones). Opt-in: a phone that is merely paired is never touched.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "one_or_many")]
+    pub bluetooth_phones: Vec<String>,
     /// Audio engine / sound-card settings.
     pub audio: AudioConfig,
     /// Share the host's `adb` server with another machine. Off unless `enabled` is set; the
     /// token gates connections but does not encrypt them (see `share::handshake`).
     pub adb_share: crate::share::ShareConfig,
+}
+
+/// A list, or a single value without the dash. A key left empty is an empty list.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "expected a name or a list of names")]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Option::deserialize(d)? {
+        None => vec![],
+        Some(OneOrMany::One(name)) => vec![name],
+        Some(OneOrMany::Many(names)) => names,
+    })
 }
 
 /// Sound-card + external-tool settings.
@@ -113,6 +132,7 @@ impl Default for Config {
             ws_bind: DEFAULT_WS_BIND.to_string(),
             instance_name: "dialfd".to_string(),
             autoanswer: BTreeMap::new(),
+            bluetooth_phones: Vec::new(),
             audio: AudioConfig::default(),
             adb_share: crate::share::ShareConfig::default(),
         }

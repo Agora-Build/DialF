@@ -131,6 +131,10 @@ pub struct DaemonState {
     /// The running device share, if any (`dialf devices share`). Runtime-controlled rather
     /// than config-only so an exposed port can be closed without restarting the daemon.
     pub share: Arc<tokio::sync::Mutex<Option<crate::share::server::ShareHandle>>>,
+    /// The iPhone screen share (`dialf devices share --ios`); independent of `share`.
+    pub ios_share: Arc<tokio::sync::Mutex<Option<crate::ios::IosShare>>>,
+    /// Bluetooth link per configured phone (`bluetooth`).
+    pub bluetooth: crate::bluetooth::Links,
     /// Wireless-adb link per phone (`adb_link`).
     pub adb_links: crate::adb_link::Links,
     /// The mDNS advertisement; reported by `server.info` so an empty `dialf devices` can say
@@ -241,6 +245,19 @@ impl DaemonState {
         }
     }
 
+    /// The configured number that `caller` is another way of writing, from the first source that
+    /// has one (same precedence as [`DaemonState::resolve_inbound`]).
+    pub fn listed_inbound(&self, caller: &str) -> Option<String> {
+        use crate::bluetooth::numbers::listed;
+        if let Some(n) = listed(caller, self.overrides.lock().unwrap().keys()) {
+            return Some(n.clone());
+        }
+        match self.runtime_overrides.lock().unwrap().autoanswer.as_ref() {
+            Some(map) => listed(caller, map.keys()).cloned(),
+            None => listed(caller, self.config.autoanswer.keys()).cloned(),
+        }
+    }
+
     /// Acquire the sound-card lock for a call/recording. Returns a guard that releases on drop,
     /// or `None` if a job is already using the card (caller decides: error vs skip + log).
     pub fn acquire_card(&self) -> Option<CardGuard> {
@@ -272,6 +289,11 @@ impl DaemonState {
         if len > INBOX_CAP {
             v.drain(0..len - INBOX_CAP);
         }
+    }
+
+    /// Replace a device's texts with a complete list from the phone.
+    pub fn set_inbox(&self, device_id: &str, texts: Vec<SmsRecord>) {
+        self.inbox.lock().unwrap().insert(device_id.to_string(), texts);
     }
 
     /// Replace a device's cached call log with a fresh snapshot from the phone.
@@ -530,11 +552,14 @@ pub async fn run(config: Config, config_path: PathBuf) -> anyhow::Result<()> {
         mmi_results: Arc::new(Mutex::new(HashMap::new())),
         voicemail_results: Arc::new(Mutex::new(HashMap::new())),
         share: Arc::new(tokio::sync::Mutex::new(None)),
+        ios_share: Default::default(),
+        bluetooth: Default::default(),
         adb_links: Default::default(),
         mdns,
         capture_probe,
         sox_check,
     };
+    crate::bluetooth::supervise(&state);
     discovery::supervise(state.mdns.clone(), (*state.config).clone());
     if let Some(port) = lan_ws_port(&state.config.ws_bind) {
         for f in crate::reachability::firewall_findings(port) {
@@ -747,6 +772,9 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
                 "capture": *state.capture_probe.lock().unwrap(),
                 "sox": *state.sox_check.lock().unwrap(),
             });
+            if !state.config.bluetooth_phones.is_empty() {
+                info["bluetooth"] = json!(*state.bluetooth.lock().unwrap());
+            }
             // Present only while something is overridden, so its absence is meaningful: an
             // integrator sees ambient runtime state before dispatching work.
             if let Some(ovr) = overrides_summary_json(state) {
@@ -802,10 +830,15 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
         }
         ControlOp::SmsList { device } => {
             let dev = resolve_device(state, Some(device))?;
-            // Ask the phone to report its inbox, then give responses a moment to arrive
-            // (they come back as `sms` frames the reader loop records).
-            let _ = state.hub.fire(&dev, Action::ListSms { since: None }).await;
-            tokio::time::sleep(Duration::from_millis(800)).await;
+            if is_bluetooth(state, &dev) {
+                // Acknowledged once the whole list is in, or with the reason it can't be read.
+                state.hub.command(&dev, Action::ListSms { since: None }).await?;
+            } else {
+                // Ask the phone to report its inbox, then give responses a moment to arrive
+                // (they come back as `sms` frames the reader loop records).
+                let _ = state.hub.fire(&dev, Action::ListSms { since: None }).await;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
             let msgs = state
                 .inbox
                 .lock()
@@ -816,7 +849,7 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
             Ok(ok_data(&id, json!({ "messages": msgs })))
         }
         ControlOp::CallList { device } => {
-            let dev = resolve_device(state, Some(device))?;
+            let dev = resolve_app_device(state, device, "the call log")?;
             // Ask the phone to report its call log, then give the reply a moment to arrive
             // (it comes back as a `calls` frame the reader records).
             let _ = state.hub.fire(&dev, Action::ListCalls {}).await;
@@ -831,7 +864,7 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
             Ok(ok_data(&id, json!({ "calls": calls })))
         }
         ControlOp::SimsList { device } => {
-            let dev = resolve_device(state, Some(device))?;
+            let dev = resolve_app_device(state, device, "the SIM list")?;
             // Ask the phone to report its SIMs, then wait briefly for the `sims` reply.
             let _ = state.hub.fire(&dev, Action::ListSims {}).await;
             tokio::time::sleep(Duration::from_millis(800)).await;
@@ -849,7 +882,7 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
             code,
             sim_sub_id,
         } => {
-            let dev = resolve_device(state, Some(device))?;
+            let dev = resolve_app_device(state, device, "a carrier code")?;
             state.mmi_results.lock().unwrap().remove(&dev);
             let _ = state
                 .hub
@@ -880,7 +913,7 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
             number,
             sim_sub_id,
         } => {
-            let dev = resolve_device(state, Some(device))?;
+            let dev = resolve_app_device(state, device, "the voicemail setting")?;
             // Drop any stale reply, ask the device to apply it, then wait for the result
             // (the device may need a network round-trip that takes several seconds).
             state.voicemail_results.lock().unwrap().remove(&dev);
@@ -1030,6 +1063,46 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
         ControlOp::JobStatus { job_id } => {
             anyhow::bail!("job.status not tracked yet (job_id={job_id})")
         }
+        ControlOp::ShareStart { profile, bind, targets, all, token, expire_after, forward_ports }
+            if is_ios(&profile) =>
+        {
+            let [target] = targets.as_slice() else {
+                anyhow::bail!("name one iPhone with --target");
+            };
+            anyhow::ensure!(!all && forward_ports.is_empty(), "--all and --forward-port are for Android");
+            let mut slot = state.ios_share.lock().await;
+            let expire = expire_after.unwrap_or(crate::share::DEFAULT_EXPIRE_AFTER);
+            let codes =
+                crate::ios::start(state.registry.clone(), target, bind.as_deref(), token, expire, &mut slot).await?;
+            let mut data = slot.as_ref().map(|s| s.status()).unwrap_or_default();
+            // The only time these are ever readable. Not stored, not logged.
+            if let Some((view, control)) = codes {
+                data["codes"] = json!({ "view": view, "control": control });
+            }
+            Ok(ok_data(&id, data))
+        }
+        ControlOp::ShareDevices { profile } if is_ios(&profile) => {
+            let devices: Vec<_> = crate::ios::mux::iphones()
+                .await?
+                .into_iter()
+                .map(|p| json!({ "serial": p.name, "state": "device", "model": p.udid, "ready": true }))
+                .collect();
+            Ok(ok_data(&id, json!({ "devices": devices })))
+        }
+        ControlOp::ShareStop { profile } if is_ios(&profile) => {
+            match state.ios_share.lock().await.take().filter(|s| s.is_live()) {
+                Some(share) => {
+                    let bind = share.stop().await.to_string();
+                    Ok(ok_data(&id, json!({ "profile": "ios", "stopped": true, "bind": bind })))
+                }
+                None => Ok(ok_data(&id, json!({ "profile": "ios", "stopped": false }))),
+            }
+        }
+        ControlOp::ShareStatus { profile } if is_ios(&profile) => {
+            let slot = state.ios_share.lock().await;
+            let status = slot.as_ref().filter(|s| s.is_live()).map(|s| s.status());
+            Ok(ok_data(&id, status.unwrap_or(json!({ "profile": "ios", "running": false }))))
+        }
         ControlOp::ShareStart {
             profile,
             bind,
@@ -1154,6 +1227,10 @@ async fn try_handle(state: &DaemonState, req: ControlRequest) -> anyhow::Result<
             }
         }
     }
+}
+
+fn is_ios(profile: &Option<String>) -> bool {
+    profile.as_deref() == Some("ios")
 }
 
 /// Profile name from a request, defaulting to adb (the only one shipped).
@@ -1574,6 +1651,18 @@ fn resolve_device(state: &DaemonState, device: Option<String>) -> anyhow::Result
     }
 }
 
+/// [`resolve_device`] for requests only the DialF Phone app can serve. They are sent without
+/// waiting for a reply, so an unsupported phone would otherwise look like one with no data.
+fn resolve_app_device(state: &DaemonState, device: String, what: &str) -> anyhow::Result<String> {
+    let id = resolve_device(state, Some(device))?;
+    anyhow::ensure!(!is_bluetooth(state, &id), "{what} is not available for a phone connected over Bluetooth");
+    Ok(id)
+}
+
+fn is_bluetooth(state: &DaemonState, id: &str) -> bool {
+    state.registry.lock().unwrap().get(id).is_some_and(|d| d.bluetooth.is_some())
+}
+
 fn ok_msg(id: &str) -> ControlResponse {
     ControlResponse {
         id: id.to_string(),
@@ -1849,6 +1938,8 @@ pub(crate) mod tests {
             mmi_results: Arc::new(Mutex::new(HashMap::new())),
             voicemail_results: Arc::new(Mutex::new(HashMap::new())),
             share: Arc::new(tokio::sync::Mutex::new(None)),
+        ios_share: Default::default(),
+            bluetooth: Default::default(),
             adb_links: Default::default(),
             mdns: Arc::new(Mutex::new(discovery::Advert::Loopback)),
             capture_probe: Arc::new(Mutex::new(crate::audio::engine::CaptureProbe::Pending)),

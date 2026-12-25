@@ -25,6 +25,8 @@ entries below cost hours of debugging, so read before re-deriving them.
 
 - `server/` — Rust workspace. `crates/dialf` is both the `dialf` CLI and the `dialfd` daemon;
   `crates/ten-vad-sys` is the VAD FFI.
+- `server/crates/dialf/src/bluetooth/` — iPhone calls and texts over Bluetooth.
+- `server/crates/dialf/src/ios/` — iPhone screen sharing in a browser (DialF Remote).
 - `app/` — Flutter + Kotlin Android app (the controlled phone). Real logic lives in
   `app/android/app/src/main/kotlin/build/agora/dialf_phone/`.
 - `npm/` — the npm package wrapper (`bin/dialf.js` launcher + installer).
@@ -37,7 +39,7 @@ Android forbids capturing call audio, so audio never crosses WiFi.
 ## Build / test / verify
 
 ```sh
-cd server && cargo test --workspace          # ~255 tests; keep them green
+cd server && cargo test --workspace          # ~370 tests; keep them green
 cd app/android && ./gradlew :app:testDebugUnitTest   # JVM unit tests (no emulator)
 cd app && flutter build apk --release --build-name=X.Y.Z --build-number=N
 ```
@@ -269,6 +271,54 @@ GitHub release. Verify with `npm view @agora-build/dialf version` and
 - **adb connects a freshly paired phone by itself**, as `<advert>._adb-tls-connect._tcp`. The
   app reports the advert name so dialfd accepts that serial; connecting `ip:port` as well lists
   the phone twice and breaks every bare `adb shell`/`scrcpy` with "more than one device".
+
+### iPhones over Bluetooth (`bluetooth_phones`)
+- **Bluetooth is control only; audio stays on the sound card** (owner decision). The helper
+  closes any SCO link. Never add codec negotiation to `FEATURES`.
+- **One helper process per phone** (`dialf bluetooth-helper`): `IOBluetoothHandsFreeDevice`
+  needs a main-thread run loop. It only relays; decisions live in `bluetooth/mod.rs` and
+  `tracker.rs`, which are tested without a phone (`bluetooth/tests.rs`).
+- **Linux** (`linux.rs`, `hfp.rs`, `sdp.rs`) has no hands-free API, so DialF speaks AT commands
+  itself over kernel sockets, with `bluetoothctl` for the paired list. Same helper contract as
+  macOS. These files are also built and tested on macOS (`cfg(test)`), hence literal errno values.
+  Dial, hangup and texts verified on Ubuntu 24.04. Only the default adapter is used.
+- **oFono takes the hands-free link whenever DialF lets go of it** (seen after a dialfd restart: the
+  phone reconnects by itself and oFono accepts). DialF then reports "in use" until it is freed.
+  Freeing one phone, without stopping oFono: `org.ofono.Modem.SetProperty Powered false` on its modem.
+- **macOS never passes on the iPhone's caller ID** (`incomingCallFrom` stays silent), so the
+  number comes from polling `currentCallList` while it rings; it can lag the first ring.
+- **iPhone names use a curly apostrophe** (`Ann’s iPhone`) — compare with `same_name`.
+- One phone can be listed twice in `pairedDevices` (iCloud and its own pairing): count addresses.
+- **Connecting to an unpaired phone puts a pairing request on its screen**, so the helper checks
+  `isPaired` first; a retry loop without that made pairing by hand fail repeatedly.
+- **Texts are a second Bluetooth service (MAP) with its own helper** (`--messages`): a plain pipe
+  to the phone's RFCOMM channel. The protocol is in `map.rs`, polling and requests in `texts.rs`.
+  OBEX `0xC3` on connect means the per-device message switch on the iPhone is off, and the switch
+  may only appear after a first attempt. The first channel open can also just hang once.
+- MAP listing times have no zone; `phone_zone` derives it from the phone's clock in the reply.
+  Message handles aren't trusted across connections, so new texts are recognised by
+  time + sender + subject.
+- `ToHelper::Own` marks a call a *job* made, so the helper hangs it up if dialfd dies. Calls a
+  person made or answered are never marked.
+- The binary's embedded Info.plist must keep `NSBluetoothAlwaysUsageDescription`, or macOS kills
+  the process at its first Bluetooth call.
+
+### iPhone screen sharing (`src/ios`)
+- **Two USB paths**: touch goes through WebDriverAgent on the phone (kept alive by `xcodebuild
+  test-without-building`), video through AVFoundation in its own process (`ios-capture`).
+- **Starting or stopping video resets the phone's USB link** for a few seconds. So video starts
+  first and runs for the whole share, a silent helper gets 15 s before it is restarted, and the
+  first capture failure is retried quietly.
+- **"Timed out while enabling automation mode"** means the phone was showing a passcode prompt.
+- Always pass `-collect-test-diagnostics never`, or a failed start gathers device logs for a minute.
+- A killed dialfd leaves `xcodebuild` running (no SIGTERM handler); the next share ends it.
+- **Join WDA's session, never create one** if it has one: creating closes the app it had opened.
+- `direct-touch.patch` adds `/dialf/touch`: stock `/actions` makes accessibility queries before
+  each touch, which are slow and slower still during capture. Portrait only.
+- The SPS is rewritten to declare no frame reordering; otherwise browsers buffer ~240 ms.
+- An open share has no login, so the Host and Origin checks in `gateway.rs` are what keep other
+  websites from driving the phone. Don't relax them.
+- WDA itself has no login: `USE_IP=127.0.0.1` keeps it off the phone's WiFi address.
 
 ### Device sharing (`dialf devices share`)
 - **The ADB server protocol has no authentication** — its loopback bind *is* its security

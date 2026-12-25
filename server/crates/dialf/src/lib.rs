@@ -8,12 +8,14 @@
 
 pub mod adb_link;
 pub mod audio;
+pub mod bluetooth;
 pub mod bundle;
 mod call_diagnostics;
 pub mod config;
 pub mod daemon;
 pub mod hostcheck;
 pub mod hub;
+pub mod ios;
 pub mod jobs;
 pub mod phone;
 pub mod protocol;

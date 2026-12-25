@@ -1,0 +1,68 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>DialF Remote</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f4f6;--fg:#16181d;--mut:#5b6270;--card:#fff;--line:#d5d9e0;--warn:#8a4b00;--warnbg:#fff1dc}
+@media(prefers-color-scheme:dark){:root{--bg:#111317;--fg:#eceef2;--mut:#9aa2b1;--card:#1c1f26;--line:#343945;--warn:#ffc36b;--warnbg:#33260f}}
+*{box-sizing:border-box}body{font:16px system-ui;background:var(--bg);color:var(--fg);margin:0;min-height:100dvh;padding:12px 16px;display:flex;flex-direction:column;align-items:center;gap:12px}
+[hidden]{display:none!important}#warn{background:var(--warnbg);color:var(--warn);padding:8px 12px;border-radius:8px;font-size:14px}
+#s,#v{max-height:calc(100dvh - 240px);max-width:100%;border-radius:28px;border:1px solid var(--line);touch-action:none;user-select:none;-webkit-user-select:none}
+.ctl{cursor:pointer}form,#bar{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+input,button{font:inherit;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}input{min-width:0;width:200px}
+button{cursor:pointer}:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}#st{font-size:14px;text-align:center}#st small{display:block;color:var(--mut);font-size:13px}#msg{color:var(--mut);font-size:14px;min-height:20px}
+</style>
+<div id=warn hidden>Open share: anyone who can reach this page can view and control the phone.</div>
+<div id=st hidden></div>
+<form id=login hidden><input id=code type=password autocomplete=off placeholder="Access code" aria-label="Access code"><button>Open</button></form>
+<video id=v muted playsinline disableremoteplayback aria-label="Live iPhone screen" hidden></video><img id=s alt="Live iPhone screen" draggable=false hidden>
+<button id=snd type=button aria-pressed=false hidden>Turn sound on</button>
+<div id=bar hidden><button id=home type=button>Home</button><form id=tf><input id=text autocomplete=off aria-label="Text to type" placeholder="Type on iPhone"><button>Send</button></form>
+<button id=del type=button>Delete</button><button id=ret type=button>Return</button></div>
+<div id=msg role=status></div>
+<script>
+const $=i=>document.getElementById(i),say=t=>$('msg').textContent=t;
+const post=(p,b)=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+let live=false,q=Promise.resolve(),d=null,ctl=false,fails=0,noted=false,abort=null,actx=null,vol=null,next=0;
+const scr=()=>$('v').hidden?$('s'):$('v'),show=i=>{for(const k of['v','s'])$(k).hidden=k!=i;$('snd').hidden=i!='v'};
+const send=b=>q=q.then(async()=>{const r=await post('/input',b);say(r.ok?'':r.status==401?'Sharing ended or sign-in expired.':'The phone did not accept that input.')}).catch(()=>say('Connection lost.'));
+function status(s){$('st').hidden=!s;if(!s)return;const b=s.battery,n=s.signal;
+ const net=s.service==null?'Mobile signal unknown':s.service?'Mobile signal '+(n??'?')+' of 5':'No mobile service';
+ $('st').textContent=net+' · '+(b?'Battery '+b.percent+'%'+(b.charging?', charging':''):'Battery unknown');
+ if(!$('v').hidden){const t=document.createElement('small');t.textContent='The time, signal and battery on the phone screen are placeholders while sharing.';$('st').append(t)}}
+async function me(){let r;try{r=await fetch('/me')}catch{live=false;return say('Connection lost. Retrying…')}
+ if(!r.ok){live=false;show('');status(null);abort?.abort();$('bar').hidden=true;$('s').removeAttribute('src');$('login').hidden=r.status!=401;return say(r.status==410?'Sharing has ended.':'')}
+ const m=await r.json();$('warn').hidden=m.auth;status(m.status);$('login').hidden=true;if(m.note)say(m.note);else if(noted)say('');noted=!!m.note;if(live)return;live=true;
+ ctl=m.role=='control';for(const k of['v','s'])$(k).classList.toggle('ctl',ctl);$('bar').hidden=!ctl;if(!m.note)say(ctl?'':'View only');
+ if(m.h264&&fails<2&&(window.ManagedMediaSource||window.MediaSource))av().catch(e=>{if(e.name!='AbortError'){fails++;console.warn('H.264:',e)}}).finally(()=>live=false);
+ else{show('s');$('s').src='/stream?'+Date.now()}}
+// H.264 and PCM arrive on one response as [type][length][payload]. Fetch + Media Source work over plain HTTP; WebCodecs does not.
+async function av(){
+ abort=new AbortController();const ab=abort;let timer=setTimeout(()=>ab.abort(Error('no video')),15000),sb=null,url=null;const wait=[],v=$('v');
+ try{const r=await fetch('/av',{signal:ab.signal});if(!r.ok)throw Error(r.status);const rd=r.body.getReader();let buf=new Uint8Array(0);
+ const pump=()=>{if(!sb||sb.updating)return;if(wait.length){const n=wait.reduce((a,b)=>a+b.length,0),j=new Uint8Array(n);let o=0;for(const c of wait.splice(0)){j.set(c,o);o+=c.length}return sb.appendBuffer(j)}
+  const b=v.buffered;if(!b.length)return;const end=b.end(b.length-1),st=b.start(b.length-1),lag=end-v.currentTime;
+  if(v.currentTime<st||lag>.4)v.currentTime=Math.max(st,end-.03);v.playbackRate=lag>.1?1.1:1;if(v.paused)v.play().catch(()=>{});
+  if(v.currentTime-b.start(0)>10)sb.remove(0,v.currentTime-3)};
+ for(;;){const{done,value}=await rd.read();if(done)throw Error('stream ended');clearTimeout(timer);timer=setTimeout(()=>ab.abort(Error('no video')),15000);
+  if(buf.length){const j=new Uint8Array(buf.length+value.length);j.set(buf);j.set(value,buf.length);buf=j}else buf=value;
+  let o=0;while(buf.length-o>=5){const n=new DataView(buf.buffer,buf.byteOffset+o+1,4).getUint32(0);if(buf.length-o-5<n)break;const t=String.fromCharCode(buf[o]),p=buf.subarray(o+5,o+5+n);o+=5+n;
+   if(t=='v')wait.push(p);else if(t=='a')sound(p);
+   else if(t=='i'){const c='video/mp4; codecs="'+new TextDecoder().decode(p.subarray(1,1+p[0]))+'"';if(!sb){const MS=window.ManagedMediaSource||window.MediaSource;if(!MS.isTypeSupported(c))throw Error('unsupported '+c);
+     const ms=new MS;url=URL.createObjectURL(ms);v.src=url;show('v');await new Promise(k=>ms.addEventListener('sourceopen',k,{once:true}));ms.duration=Infinity;sb=ms.addSourceBuffer(c);sb.addEventListener('updateend',pump);fails=0}
+    wait.push(p.subarray(1+p[0]))}}
+  buf=buf.slice(o);if(v.error)throw v.error;pump()}
+ }finally{clearTimeout(timer);ab.abort();if(url)URL.revokeObjectURL(url)}}
+function sound(p){if(!actx||actx.state!='running')return;const dv=new DataView(p.buffer,p.byteOffset,p.length),rate=dv.getUint32(0),ch=p[4],n=(p.length-5)/2/ch|0,b=actx.createBuffer(ch,n,rate);
+ for(let c=0;c<ch;c++){const x=b.getChannelData(c);for(let i=0;i<n;i++)x[i]=dv.getInt16(5+2*(i*ch+c),true)/32768}
+ const now=actx.currentTime;if(next<now)next=now+.06;if(next>now+.35)return;const s=actx.createBufferSource();s.buffer=b;s.connect(vol);s.start(next);next+=b.duration}
+$('snd').onclick=async()=>{if(!actx){actx=new AudioContext();vol=actx.createGain();vol.connect(actx.destination);await actx.resume()}else await(actx.state=='running'?actx.suspend():actx.resume());
+ const on=actx.state=='running';$('snd').textContent=on?'Turn sound off':'Turn sound on';$('snd').ariaPressed=on};
+$('login').onsubmit=async e=>{e.preventDefault();const r=await post('/login',{code:$('code').value});$('code').value='';if(r.ok)me();else say('Wrong code.')};
+$('s').onerror=()=>{if($('s').hidden)return;live=false;say('Screen stream lost. Retrying…')};
+const at=e=>{const r=scr().getBoundingClientRect(),c=v=>Math.min(1,Math.max(0,v));return[c((e.clientX-r.left)/r.width),c((e.clientY-r.top)/r.height)]};
+for(const k of['v','s']){$(k).onpointerdown=e=>{if(!ctl||!e.isPrimary)return;e.target.setPointerCapture(e.pointerId);d=[...at(e),e.clientX,e.clientY,performance.now()]};
+$(k).onpointercancel=()=>d=null;
+$(k).onpointerup=e=>{if(!d)return;const[x2,y2]=at(e),[x,y,cx,cy,t]=d;d=null;
+ Math.hypot(e.clientX-cx,e.clientY-cy)<8?send({type:'tap',x,y}):send({type:'drag',x,y,x2,y2,ms:Math.round(performance.now()-t)})}}
+$('home').onclick=()=>send({type:'home'});$('del').onclick=()=>send({type:'text',text:'\b'});$('ret').onclick=()=>send({type:'text',text:'\n'});
+$('tf').onsubmit=e=>{e.preventDefault();const t=$('text').value;if(t)send({type:'text',text:t});$('text').value=''};
+me();setInterval(me,4000);
+</script></html>

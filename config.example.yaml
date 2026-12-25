@@ -20,6 +20,11 @@
 # control_socket_group: dialf        #   group that owns the socket (auto-created by the installer)
 # control_socket_mode: "0660"        #   octal perms — group can connect, others can't
 
+# iPhones whose calls and texts to drive over Bluetooth (pair them with this computer first).
+# `dialf devices bluetooth` lists the names. A paired phone not named here is never touched.
+# bluetooth_phones:
+#   - "Ann's iPhone"
+
 # Inbound routing: each number is auto-answered when it rings. A null/empty value just
 # answers; a job path answers AND runs that job (which should start with `call.answer`).
 # Relative job paths resolve against THIS config file's directory. For a temporary,

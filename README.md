@@ -17,6 +17,8 @@ dialf (CLI) ──▶ dialfd (host daemon) ──WiFi──▶ mobile app  ─�
 - Read the **call log**, send & receive **SMS**.
 - **Carrier controls**: `voicemail` on/off and raw `mmi`/USSD (reply captured headlessly).
 - **Scripted audio conversations** (YAML + ten-vad), call recording, runtime audio injection.
+- **iPhone calls and texts over Bluetooth** (no app on the phone): see
+  [iPhones](#iphones-over-bluetooth).
 - Works **while the phone is locked**; runs on macOS & Linux, arm64 & x86_64.
 
 **Building DialF into your own product?** See
@@ -396,6 +398,72 @@ follow a port change): [`docs/DEVICE_SHARING.md`](docs/DEVICE_SHARING.md#no-cabl
 server. Start the service (or the adb server) from a plain Terminal window, not tmux — under
 tmux macOS never grants it, and `adb connect` fails with `No route to host` even though the
 network is fine. `dialf devices` reports this as `blocked_local_network`.
+
+## iPhones over Bluetooth
+
+An iPhone can't run DialF Phone, but the host can drive its **calls and texts** over Bluetooth —
+nothing to install on the phone. Pair it with the computer (macOS: System Settings → Bluetooth;
+Linux: your desktop's Bluetooth settings or `bluetoothctl`), then:
+
+```sh
+dialf devices bluetooth          # paired phones, and which ones DialF drives
+```
+
+```yaml
+bluetooth_phones:                # config.yaml; restart dialfd afterwards
+  - "Ann's iPhone"
+```
+
+It then shows up in `dialf devices` like any other phone, and `call dial/answer/hangup/reject`,
+`autoanswer` and job scripts use it the same way:
+
+```
+bt-ddeeff            Ann's iPhone     bluetooth        seen 3s ago   idle
+  mobile service: yes   signal 4/5   battery 5/5
+  texts: on
+```
+
+- **Texts need one switch on the phone:** Settings → Bluetooth → ⓘ next to this computer → message
+  notifications. If it isn't there, start dialfd once and open that page again. Then
+  `sms send` and `sms list` work, and new texts arrive within a few seconds. "Sent" means the
+  phone accepted the text; `dialf devices --human` shows whether texts are on.
+- **Bluetooth carries no call audio.** It is meant to go through the sound card as with
+  Android; DialF closes any Bluetooth audio link the phone opens. The sound-card path has
+  **not been tested with an iPhone yet**.
+- DialF connects only to phones named in `bluetooth_phones`, never to one that is merely paired.
+  macOS asks once for Bluetooth access.
+- A caller matches `autoanswer` even when the phone reports the number in national form. Hidden
+  or ambiguous numbers are left ringing.
+- **Linux** needs BlueZ (`bluetoothctl`), and the phone paired on its default adapter. Dialing,
+  hanging up and texts are tested with an iPhone; answering not yet. If hands-free is reported
+  as in use, another program holds it, usually WirePlumber or oFono. WirePlumber's `hfp_hf`
+  role can be turned off by leaving it out of `bluez5.roles`.
+- Not available: call log, SIM choice, `mmi`, `voicemail` (each says so). Only full phone
+  numbers are dialed — no emergency numbers, short codes or `*`/`#` codes. A second call waiting
+  behind the first is ignored.
+
+## iPhone screen sharing (DialF Remote)
+
+See, hear and control an iPhone from any web browser. The iPhone needs a cable to a **Mac with
+Xcode**; `dialfd` must run as you, not as a system service.
+
+```sh
+dialf devices ios-setup --target "Ann's iPhone"        # once; builds and signs the helper app
+dialf devices share --ios --target "Ann's iPhone"      # prints the address to open
+dialf devices share --ios --status | --stop | --list
+```
+
+- Setup signs the helper with the Apple account in Xcode (Settings → Accounts). **With a free
+  account the signature lasts 7 days**; run it again after that. The iPhone needs Developer Mode,
+  and may ask you to trust the app and to enter its passcode ("Enable UI Automation").
+- Like Android sharing, it is **open to the network by default** and closes after an hour. Add
+  `--token` for two codes, one to view and one to control. Nothing is encrypted, so off a trusted
+  network use a VPN or SSH tunnel.
+- Video is the phone's own H.264, passed through untouched; macOS asks for Camera and Microphone
+  access for it. Without that, the page falls back to slower pictures with no sound.
+- While sharing, the iPhone shows an "Automation Running" overlay, and its status bar shows a
+  placeholder time, signal and battery. The page shows the real battery, and the real signal if
+  the phone is also in `bluetooth_phones`.
 
 ## How It Works
 
