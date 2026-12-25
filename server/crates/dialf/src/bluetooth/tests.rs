@@ -246,6 +246,17 @@ async fn a_lost_link_removes_the_phone_and_fails_its_commands() {
 fn a_typed_name_matches_the_phones_typography() {
     assert!(same_name("Ann's iPhone", "Ann\u{2019}s\u{a0}iPhone"));
     assert!(!same_name("Ann's iPhone", "Ann's iPad"));
+    for (a, b) in [
+        ("张伟的iPhone", " 张伟的iPhone "),
+        ("Zoë", "Zoe\u{308}"),
+        ("김", "\u{1100}\u{1175}\u{11b7}"),
+        ("\u{200f}هاتف محمد", "هاتف محمد"),
+        ("“Lab” 📱", "\"Lab\" 📱"),
+    ] {
+        assert!(same_name(a, b), "{a}");
+    }
+    assert!(!same_name("Zoë", "Zoe"));
+    assert!(!same_name("Lab 📱", "Lab ☎️"));
 }
 
 #[test]

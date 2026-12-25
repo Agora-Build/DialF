@@ -35,6 +35,7 @@ sha2 = { workspace = true }
 rand = { workspace = true }
 chrono = "0.4"
 phonenumber = "0.3"
+unicode-normalization = "0.1"
 thread-priority = "1"
 libc = "0.2"
 

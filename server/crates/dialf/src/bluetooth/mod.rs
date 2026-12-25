@@ -299,10 +299,20 @@ async fn run_link<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     result
 }
 
-/// iPhone names carry typographic apostrophes and spaces ("Ann’s iPhone") that nobody types.
+/// Whether two phone names look the same to a person. Phones use typographic quotes and spaces
+/// ("Ann’s iPhone") that nobody types, one letter can be stored in two ways (é, Korean), and
+/// names in right-to-left scripts can carry invisible direction marks.
 pub fn same_name(a: &str, b: &str) -> bool {
-    let plain = |s: &str| {
-        s.trim().replace(['\u{2018}', '\u{2019}'], "'").replace('\u{a0}', " ")
+    use unicode_normalization::UnicodeNormalization;
+    let plain = |s: &str| -> String {
+        let shown = s.nfc().filter_map(|c| match c {
+            '\u{2018}' | '\u{2019}' => Some('\''),
+            '\u{201c}' | '\u{201d}' => Some('"'),
+            '\u{a0}' | '\u{202f}' => Some(' '),
+            '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' => None,
+            c => Some(c),
+        });
+        shown.collect::<String>().trim().to_string()
     };
     plain(a) == plain(b)
 }
