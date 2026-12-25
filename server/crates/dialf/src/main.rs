@@ -222,20 +222,21 @@ enum DevicesAction {
     ///
     /// Shares expire on their own (default 1h) so a forgotten one closes itself.
     Share {
-        /// Share over adb (Android). The default.
-        #[arg(long)]
-        adb: bool,
+        /// Share Android phones over adb. The default when neither this nor --ios is given.
+        #[arg(long, visible_alias = "adb")]
+        android: bool,
         /// Share an iPhone's screen, sound and touch as a web page (DialF Remote).
         ///
         /// Needs a Mac with Xcode, the iPhone on a cable, and `dialf devices ios-setup` run
         /// once.
-        #[arg(long, conflicts_with_all = ["adb", "all", "forward_ports"])]
+        #[arg(long, conflicts_with_all = ["android", "all", "forward_ports"])]
         ios: bool,
         /// Device serial to expose, as `adb devices` reports it (repeat for several), or
         /// with --ios the iPhone's name.
         #[arg(long = "target", value_name = "SERIAL|NAME")]
         targets: Vec<String>,
-        /// Expose every attached Android device, including ones plugged in later.
+        /// Expose every Android phone attached to this computer, including ones plugged in
+        /// later, instead of naming them with --target.
         #[arg(long, conflicts_with = "targets")]
         all: bool,
         /// Require a secret: one token for adb; for an iPhone two codes, to view or to control.
@@ -809,7 +810,7 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
     match action {
         DevicesAction::Bluetooth => list_bluetooth_phones().await,
         DevicesAction::Share {
-            adb: _, // the default; accepted so scripts can be explicit
+            android: _, // the default; accepted so scripts can be explicit
             ios,
             targets,
             all,
@@ -2128,5 +2129,20 @@ mod tests {
             c.get_subcommands().filter(|c| !c.is_hide_set()).for_each(|c| walk(c, &path));
         }
         walk(&<super::Cli as clap::CommandFactory>::command(), "");
+    }
+
+    #[test]
+    fn share_takes_android_or_ios_but_not_both() {
+        let ok = |line: &str| {
+            let args = ["dialf", "devices", "share"].into_iter().chain(line.split(' '));
+            <super::Cli as clap::Parser>::try_parse_from(args).is_ok()
+        };
+        assert!(ok("--android --target X"));
+        assert!(ok("--adb --all"), "the older name still works");
+        assert!(ok("--target X"));
+        assert!(ok("--ios --target X"));
+        assert!(!ok("--ios --android --target X"));
+        assert!(!ok("--ios --all"));
+        assert!(!ok("--all --target X"));
     }
 }

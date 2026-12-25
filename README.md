@@ -269,13 +269,14 @@ dialf override show
 dialf override clear [--autoanswer] [--record-dir]   # a dialfd restart also clears them
 ```
 
-**Share a phone** — Android over adb, iPhone as a web page
+**Share a phone** — Android over adb (`--android`, the default), iPhone as a web page (`--ios`)
 
 ```sh
-dialf devices share --list                     # Android devices attached to this host
-dialf devices share --target <serial> | --all [--token] [--expire-after <s>] [--bind <addr>]
+dialf devices share --android --list           # Android phones attached to this host
+dialf devices share --android --target <serial> [--token] [--expire-after <s>] [--bind <addr>]
                     [--forward-port <ports>]   # for scrcpy and similar
-dialf devices share --status | --stop
+dialf devices share --android --all            # every attached one, and any plugged in later
+dialf devices share --android --status | --stop
 dialf devices connect <host> --token <dvs_…>   # reach a token-protected share, until Ctrl-C
 
 dialf devices ios-setup --target "<iPhone name>" [--team <id>] [--bundle-id <id>]   # once

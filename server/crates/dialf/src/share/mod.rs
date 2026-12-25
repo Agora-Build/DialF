@@ -43,7 +43,7 @@ pub enum Profile {
 }
 
 impl Profile {
-    /// The token used on the wire, and in `dialf devices share --adb`.
+    /// The token used on the wire, and in `dialf devices share --android`.
     pub fn as_str(self) -> &'static str {
         match self {
             Profile::Adb => "adb",
