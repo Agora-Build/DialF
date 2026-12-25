@@ -45,7 +45,7 @@ pub struct Config {
     /// against this config file's directory.
     pub autoanswer: BTreeMap<String, Option<String>>,
     /// Paired phones, by Bluetooth name, whose calls and texts to drive over Bluetooth
-    /// (for iPhones). Opt-in: a phone that is merely paired is never touched.
+    /// (iPhones, or Android without the app). Opt-in: a phone that is merely paired is never touched.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "one_or_many")]
     pub bluetooth_phones: Vec<String>,
     /// Audio engine / sound-card settings.

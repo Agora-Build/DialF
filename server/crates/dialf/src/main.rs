@@ -188,7 +188,7 @@ enum DevicesAction {
     /// List the phones paired with this computer over Bluetooth, and which ones DialF drives.
     ///
     /// Name a phone under `bluetooth_phones` in config.yaml to drive its calls and
-    /// texts (for iPhones). DialF never connects to a paired phone that isn't named there.
+    /// texts without the DialF Phone app. DialF never connects to a paired phone that isn't named there.
     Bluetooth,
     /// Share attached devices with remote machines.
     ///

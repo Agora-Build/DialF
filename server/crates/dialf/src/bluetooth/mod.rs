@@ -1,4 +1,5 @@
-//! Phones driven over Bluetooth hands-free (iPhones, which have no DialF Phone app).
+//! Phones driven over Bluetooth hands-free, without the DialF Phone app: iPhones, and in
+//! principle any phone with the standard hands-free and message (MAP) services.
 //!
 //! Bluetooth carries call *control* and texts; audio stays on the sound card, like every other
 //! phone. Each configured phone gets a helper process (`dialf bluetooth-helper`, see

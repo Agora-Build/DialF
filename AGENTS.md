@@ -25,7 +25,7 @@ entries below cost hours of debugging, so read before re-deriving them.
 
 - `server/` — Rust workspace. `crates/dialf` is both the `dialf` CLI and the `dialfd` daemon;
   `crates/ten-vad-sys` is the VAD FFI.
-- `server/crates/dialf/src/bluetooth/` — iPhone calls and texts over Bluetooth.
+- `server/crates/dialf/src/bluetooth/` — calls and texts over Bluetooth (iPhones; no app).
 - `server/crates/dialf/src/ios/` — iPhone screen sharing in a browser (DialF Remote).
 - `app/` — Flutter + Kotlin Android app (the controlled phone). Real logic lives in
   `app/android/app/src/main/kotlin/build/agora/dialf_phone/`.
@@ -272,7 +272,9 @@ GitHub release. Verify with `npm view @agora-build/dialf version` and
   app reports the advert name so dialfd accepts that serial; connecting `ip:port` as well lists
   the phone twice and breaks every bare `adb shell`/`scrcpy` with "more than one device".
 
-### iPhones over Bluetooth (`bluetooth_phones`)
+### Phones over Bluetooth (`bluetooth_phones`)
+- Standard HFP and MAP, nothing iPhone-only, but **only iPhones have been tried**. An Android phone
+  that also runs DialF Phone would appear as two devices, and both would auto-answer.
 - **Bluetooth is control only; audio stays on the sound card** (owner decision). The helper
   closes any SCO link. Never add codec negotiation to `FEATURES`.
 - **One helper process per phone** (`dialf bluetooth-helper`): `IOBluetoothHandsFreeDevice`

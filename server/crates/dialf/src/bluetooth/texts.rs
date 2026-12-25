@@ -87,8 +87,8 @@ async fn keep(state: DaemonState, name: String, device_id: String, mut rx: mpsc:
         .await;
         let Err(e) = result else { return };
         let why = match e.downcast_ref::<MapError>() {
-            Some(MapError::Refused) => "off — on the phone, open Settings → Bluetooth → ⓘ next to this \
-                                        computer and turn on message notifications"
+            Some(MapError::Refused) => "off — on the phone, open Settings → Bluetooth → ⓘ (Android: gear) next \
+                                        to this computer and turn on message notifications or access"
                 .to_string(),
             _ => format!("off — {e:#}"),
         };

@@ -172,7 +172,7 @@ fn explain(e: &io::Error, what: &str) -> String {
     match e.raw_os_error() {
         Some(16 | 98 | 111) => format!(
             "{what} is refused or already in use — another program on this computer (PipeWire/WirePlumber, \
-             PulseAudio or oFono) may hold it; see \"iPhones over Bluetooth\" in the README"
+             PulseAudio or oFono) may hold it; see \"Phones over Bluetooth\" in the README"
         ),
         Some(13 | 52) => "the phone rejected the pairing key — remove the pairing on both sides and pair again".into(),
         Some(97) => "this computer's kernel has no Bluetooth support".into(),

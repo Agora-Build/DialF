@@ -20,7 +20,8 @@
 # control_socket_group: dialf        #   group that owns the socket (auto-created by the installer)
 # control_socket_mode: "0660"        #   octal perms — group can connect, others can't
 
-# iPhones whose calls and texts to drive over Bluetooth (pair them with this computer first).
+# Phones to drive over Bluetooth instead of the DialF Phone app: iPhones, or Android (untested).
+# Pair them with this computer first.
 # `dialf devices bluetooth` lists the names. A paired phone not named here is never touched.
 # bluetooth_phones:
 #   - "Ann's iPhone"
