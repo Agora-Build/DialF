@@ -424,7 +424,7 @@ impl ShareConfig {
             (false, false) => Ok(Targets::Only(named)),
             (false, true) => bail!(
                 "no devices named — list serials under `targets:` (or set `all: true`); \
-                 `dialf devices share --list` shows what is attached"
+                 `dialf devices share --android --list` shows what is attached"
             ),
         }
     }

@@ -210,10 +210,12 @@ enum DevicesAction {
     /// texts without the DialF Phone app. DialF never connects to a paired phone that isn't
     /// named there.
     Bluetooth,
-    /// Share a connected phone: Android over adb, or an iPhone as a web page (--ios).
+    /// Share a connected phone: --android over adb, or --ios as a web page.
+    ///
+    /// Every use names one of the two, --list, --status and --stop included.
     ///
     /// Name what to expose with `--target`: Android serials (repeatable; `--all` for every one),
-    /// or with `--ios` one iPhone's name.
+    /// or one iPhone's name.
     ///
     /// Without `--token` the share is open to anyone who can reach it — fine on a trusted or
     /// overlay network, not on one you don't control. With `--token`, adb clients must connect
@@ -221,15 +223,16 @@ enum DevicesAction {
     /// the session, so tunnel it outside a trusted network either way.
     ///
     /// Shares expire on their own (default 1h) so a forgotten one closes itself.
+    #[command(group = clap::ArgGroup::new("platform").required(true).args(["android", "ios"]))]
     Share {
-        /// Share Android phones over adb. The default when neither this nor --ios is given.
-        #[arg(long, visible_alias = "adb")]
+        /// Android phones, over adb.
+        #[arg(long)]
         android: bool,
-        /// Share an iPhone's screen, sound and touch as a web page (DialF Remote).
+        /// An iPhone's screen, sound and touch, as a web page (DialF Remote).
         ///
         /// Needs a Mac with Xcode, the iPhone on a cable, and `dialf devices ios-setup` run
         /// once.
-        #[arg(long, conflicts_with_all = ["android", "all", "forward_ports"])]
+        #[arg(long, conflicts_with_all = ["all", "forward_ports"])]
         ios: bool,
         /// Device serial to expose, as `adb devices` reports it (repeat for several), or
         /// with --ios the iPhone's name.
@@ -260,13 +263,13 @@ enum DevicesAction {
         /// For Android it overrides `adb_share.bind` for this run only.
         #[arg(long)]
         bind: Option<String>,
-        /// Show what is being shared, and whether it works. Add --ios for the iPhone share.
+        /// Show what is being shared, and whether it works.
         #[arg(long, conflicts_with_all = ["targets", "all", "bind", "token", "forward_ports"])]
         status: bool,
-        /// Stop sharing and drop in-flight connections. Add --ios for the iPhone share.
+        /// Stop sharing and drop in-flight connections.
         #[arg(long, conflicts_with_all = ["targets", "all", "bind", "token", "forward_ports", "status"])]
         stop: bool,
-        /// List what `--target` can name. Add --ios for iPhones.
+        /// List what `--target` can name.
         #[arg(long, conflicts_with_all = ["targets", "all", "bind", "token", "forward_ports", "status", "stop"])]
         list: bool,
     },
@@ -286,7 +289,7 @@ enum DevicesAction {
     },
     /// Connect to a token-protected Android share, exposing it as a local port.
     ///
-    /// Needed only when the host ran `share --token`, because `adb` cannot perform the token
+    /// Needed only when the host ran `share --android --token`, because `adb` cannot perform the token
     /// handshake — this does it per connection. Then use stock tooling:
     /// `adb -H 127.0.0.1 -P 5038 …`. Runs until Ctrl+C.
     ///
@@ -810,7 +813,7 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
     match action {
         DevicesAction::Bluetooth => list_bluetooth_phones().await,
         DevicesAction::Share {
-            android: _, // the default; accepted so scripts can be explicit
+            android: _, // clap requires exactly one of the two
             ios,
             targets,
             all,
@@ -823,7 +826,7 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
             list,
         } => {
             let socket = Config::resolve_client_socket();
-            let profile = ios.then(|| "ios".to_string());
+            let profile = Some(if ios { "ios" } else { "android" }.to_string());
             let op = if stop {
                 ControlOp::ShareStop { profile }
             } else if status {
@@ -902,7 +905,7 @@ fn resolve_share_token(flag: Option<String>) -> anyhow::Result<String> {
     }
     anyhow::bail!(
         "no share token — pass --token <dvs_…> or set $DIALF_SHARE_TOKEN. The host prints \
-         the token once, when it runs `dialf devices share --token`."
+         the token once, when it runs `dialf devices share --android --token`."
     )
 }
 
@@ -2021,7 +2024,7 @@ mod tests {
         // Everything else is a short-lived client whose stdout is often piped.
         assert!(!super::needs_sigpipe_ignored(&a("--version")));
         assert!(!super::needs_sigpipe_ignored(&a("devices --human")));
-        assert!(!super::needs_sigpipe_ignored(&a("devices share --list")));
+        assert!(!super::needs_sigpipe_ignored(&a("devices share --android --list")));
         assert!(!super::needs_sigpipe_ignored(&a("run daemon.yaml")), "a job file named daemon");
         assert!(!super::needs_sigpipe_ignored(&[]));
     }
@@ -2132,14 +2135,18 @@ mod tests {
     }
 
     #[test]
-    fn share_takes_android_or_ios_but_not_both() {
+    fn share_needs_exactly_one_platform() {
         let ok = |line: &str| {
             let args = ["dialf", "devices", "share"].into_iter().chain(line.split(' '));
             <super::Cli as clap::Parser>::try_parse_from(args).is_ok()
         };
         assert!(ok("--android --target X"));
-        assert!(ok("--adb --all"), "the older name still works");
-        assert!(ok("--target X"));
+        assert!(ok("--android --all"));
+        assert!(ok("--android --stop"));
+        assert!(ok("--ios --list"));
+        for none in ["--target X", "--all", "--list", "--status", "--stop"] {
+            assert!(!ok(none), "{none}");
+        }
         assert!(ok("--ios --target X"));
         assert!(!ok("--ios --android --target X"));
         assert!(!ok("--ios --all"));

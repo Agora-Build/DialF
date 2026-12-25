@@ -140,7 +140,7 @@ audio:
 #                debugging), so adb/scrcpy work here with no cable. The app reports the port;
 #                `dialf devices --human` shows `adb: <ip>:<port>  <state>` either way. Pair this
 #                host with the phone once (`adb pair`). Opens no port.
-#   share        `dialf devices share --target <serial>` exposes the host's adb server so a
+#   share        `dialf devices share --android --target <serial>` exposes the host's adb server so a
 #                remote machine can run `adb shell`, `install`, `logcat`, `push`/`pull` against
 #                a phone here — plugged in, or connected by `autoconnect`.
 #
@@ -149,7 +149,7 @@ audio:
 # adb_share:
 #   autoconnect: true
 #
-# `dialf devices share --list` shows what is attached; sharing never defaults to everything.
+# `dialf devices share --android --list` shows what is attached; sharing never defaults to everything.
 #
 # The default bind is 0.0.0.0:5939 — reachable from the network. Without `--token` the share
 # is OPEN: anyone who can reach the port can drive the phone. That is fine on a trusted or

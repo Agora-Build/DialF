@@ -269,7 +269,7 @@ dialf override show
 dialf override clear [--autoanswer] [--record-dir]   # a dialfd restart also clears them
 ```
 
-**Share a phone** — Android over adb (`--android`, the default), iPhone as a web page (`--ios`)
+**Share a phone** — `--android` over adb, or `--ios` as a web page; one of the two is required
 
 ```sh
 dialf devices share --android --list           # Android phones attached to this host
@@ -357,11 +357,11 @@ phone were plugged into B. Useful on a LAN or a Netbird/Tailscale/VPN overlay.
 
 ```sh
 # on A — what can I share?
-dialf devices share --list
+dialf devices share --android --list
 # 4B2B1C   device   Pixel 9 Pro
 
 # on A — share it
-dialf devices share --target 4B2B1C
+dialf devices share --android --target 4B2B1C
 ```
 
 That prints where to connect, when the share expires, and a warning if it's open. Then on B:
@@ -395,7 +395,7 @@ finds nothing to connect to. Share the range scrcpy picks from, then on B:
 
 ```sh
 # on A
-dialf devices share --target <serial> --forward-port 27183-27199
+dialf devices share --android --target <serial> --forward-port 27183-27199
 
 # on B
 export ADB_SERVER_SOCKET=tcp:<A-address>:5939     # scrcpy has no -H flag
@@ -420,7 +420,7 @@ pixel-9-pro-9657     Pixel 9 Pro      192.168.100.179  seen 1s ago   idle
 ```
 
 When adb connected the phone by itself (it does after pairing), the line ends with
-`(adb -s <name>)` — the serial to pass to `adb -s` or `dialf devices share --target`.
+`(adb -s <name>)` — the serial to pass to `adb -s` or `dialf devices share --android --target`.
 
 Turn on `adb_share.autoconnect` and dialfd keeps the phone connected in this host's adb server,
 reconnecting after drops and port changes — so adb, scrcpy and `dialf devices share` all work

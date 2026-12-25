@@ -24,8 +24,8 @@ B needs it only for the token route; the other two work with stock `adb` on B.
 
 ```sh
 # A — the machine with the phone
-dialf devices share --list                     # find the serial
-dialf devices share --target 4B2B1C            # share it (open, expires in 1h)
+dialf devices share --android --list           # find the serial
+dialf devices share --android --target 4B2B1C  # share it (open, expires in 1h)
 
 # B — the machine that wants adb
 export ADB_SERVER_SOCKET=tcp:<A-address>:5939
@@ -44,7 +44,7 @@ how B proves it's allowed in.
 
 | | Route 1 — open | Route 2 — token | Route 3 — SSH tunnel |
 |---|---|---|---|
-| On A | `share --target …` | `share --target … --token` | `share --bind 127.0.0.1:5939` |
+| On A | `share --android --target …` | `share --android --target … --token` | `share --android --bind 127.0.0.1:5939` |
 | On B | stock `adb -H A` | `dialf devices connect` | `ssh -L`, stock `adb` |
 | Who can use the phone | anyone who can reach the port | whoever holds the token | whoever can SSH to A |
 | Encrypted | only if your overlay does it | no | yes |
@@ -69,7 +69,7 @@ not mean no policy.
 **1. Find the phone's serial**
 
 ```sh
-dialf devices share --list
+dialf devices share --android --list
 # 192.168.100.179:33415   device   Pixel 9 Pro
 ```
 
@@ -94,7 +94,7 @@ address on the `wt0`/`utun*` interface.
 **3. Start the share, asking for a token**
 
 ```sh
-dialf devices share --target 192.168.100.179:33415 --bind 100.117.207.150:5939 --token
+dialf devices share --android --target 192.168.100.179:33415 --bind 100.117.207.150:5939 --token
 ```
 
 It prints the token **once**:
@@ -112,7 +112,7 @@ Share several phones by repeating `--target`, or expose everything with `--all`.
 **4. Check it**
 
 ```sh
-dialf devices share --status
+dialf devices share --android --status
 ```
 
 ### On B (the machine that wants adb)
@@ -146,7 +146,7 @@ Without the env var, pass `-H 127.0.0.1 -P 5038` to each command.
 
 ```sh
 # on A
-dialf devices share --target 192.168.100.179:33415
+dialf devices share --android --target 192.168.100.179:33415
 ```
 
 Then from B, with nothing installed:
@@ -165,7 +165,7 @@ Bind the share to loopback so only A itself can reach it:
 
 ```sh
 # on A
-dialf devices share --target 192.168.100.179:33415 --bind 127.0.0.1:5939
+dialf devices share --android --target 192.168.100.179:33415 --bind 127.0.0.1:5939
 ```
 
 Then from B:
@@ -188,8 +188,8 @@ Every share stops itself after `--expire-after` seconds — **one hour by defaul
 door held open; this is what closes it when you forget.
 
 ```sh
-dialf devices share --target … --expire-after 900   # 15 minutes
-dialf devices share --target … --expire-after 0     # never (warns)
+dialf devices share --android --target … --expire-after 900   # 15 minutes
+dialf devices share --android --target … --expire-after 0     # never (warns)
 ```
 
 Both the start output and `--status` say when it closes. Expiry drops connections that are
@@ -228,7 +228,7 @@ Note that the push succeeded — the share is fine; only the tunnel is in the wr
 
 ```sh
 # on A
-dialf devices share --target R3CM40KGDVY --forward-port 27183-27199
+dialf devices share --android --target R3CM40KGDVY --forward-port 27183-27199
 
 # on B
 export ADB_SERVER_SOCKET=tcp:<A-address>:5939
@@ -296,7 +296,7 @@ opens is not fixed — if 27183 is busy on A, scrcpy moves to 27184.
   successfully pushing its server. Pinning a single port means pinning it in all three places:
 
   ```sh
-  dialf devices share --target X --forward-port 28183
+  dialf devices share --android --target X --forward-port 28183
   scrcpy --port=28183 --tunnel-host=<A> --tunnel-port=28183
   ```
 
@@ -391,7 +391,7 @@ phone under — the `ip:port`, or, when `dialf devices` shows `(adb -s <name>)`,
 connects a freshly paired phone under its mDNS name by itself):
 
 ```sh
-dialf devices share --target 192.168.1.40:41195
+dialf devices share --android --target 192.168.1.40:41195
 ```
 
 ### What each state means
@@ -494,8 +494,8 @@ config-started share is always an open one. If you want a token, start the share
 ## Sharing more than one phone
 
 ```sh
-dialf devices share --target 4B2B1C --target 9F1E2D
-dialf devices share --all
+dialf devices share --android --target 4B2B1C --target 9F1E2D
+dialf devices share --android --all
 ```
 
 With several devices shared, B must say which one: `adb -s 4B2B1C shell`. A bare `adb shell`
@@ -507,7 +507,7 @@ which phone you reached.
 ## Stopping
 
 ```sh
-dialf devices share --stop      # closes the port, drops in-flight connections
+dialf devices share --android --stop      # closes the port, drops in-flight connections
 ```
 
 On B, Ctrl+C the `dialf devices connect` process.

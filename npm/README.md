@@ -76,10 +76,10 @@ dialf run  <job.yaml> [--device <id>]                  # run a job once
 dialf run  <job.yaml> --autoanswer <numbers>           # serve a job for inbound calls (Ctrl-C reverts)
 dialf play <file>
 
-dialf devices share --list                             # adb devices attached to this host
-dialf devices share --target <serial> [--token]        # share one with other machines
-dialf devices share --target <serial> --forward-port 27183-27199  # + tunnel ports (scrcpy)
-dialf devices share --status | --stop
+dialf devices share --android --list                   # adb devices attached to this host
+dialf devices share --android --target <serial> [--token]        # share one with other machines
+dialf devices share --android --target <serial> --forward-port 27183-27199  # + tunnel ports (scrcpy)
+dialf devices share --android --status | --stop
 dialf devices connect <host> --token <dvs_...>         # reach a token-protected share
 ```
 
@@ -91,8 +91,8 @@ phone were plugged in locally. Handy over a LAN or a Netbird/Tailscale/VPN overl
 
 ```sh
 # on A
-dialf devices share --list            # find the serial
-dialf devices share --target 4B2B1C   # share it
+dialf devices share --android --list  # find the serial
+dialf devices share --android --target 4B2B1C   # share it
 
 # on B
 export ADB_SERVER_SOCKET=tcp:<A-address>:5939
