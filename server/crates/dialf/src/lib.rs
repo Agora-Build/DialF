@@ -1,19 +1,22 @@
 //! DialF server library.
 //!
 //! Two planes (see docs/PROTOCOL.md):
-//! - **Control plane:** phones connect to `dialfd` over WebSocket ([`protocol`]); the
-//!   `dialf` CLI and other tools drive `dialfd` over a local Unix-socket control API.
+//! - **Control plane:** the DialF Phone app connects to `dialfd` over WebSocket
+//!   ([`protocol`]), other phones are driven over Bluetooth ([`bluetooth`]); the `dialf` CLI
+//!   and other tools drive `dialfd` over a local Unix-socket control API.
 //! - **Audio plane:** `dialfd` owns the sound card via external CLI tools, runs VAD, and
 //!   executes YAML jobs ([`jobs`]).
 
 pub mod adb_link;
 pub mod audio;
+pub mod bluetooth;
 pub mod bundle;
 mod call_diagnostics;
 pub mod config;
 pub mod daemon;
 pub mod hostcheck;
 pub mod hub;
+pub mod ios;
 pub mod jobs;
 pub mod phone;
 pub mod protocol;

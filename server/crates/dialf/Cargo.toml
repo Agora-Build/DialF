@@ -3,7 +3,7 @@ name = "dialf"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-description = "DialF — CLI + daemon to drive a mobile phone's calls via a control plane and a sound-card audio plane"
+description = "DialF — CLI + daemon to drive a phone's calls and texts over WiFi or Bluetooth, with call audio through a sound card"
 
 [[bin]]
 name = "dialf"
@@ -35,6 +35,7 @@ sha2 = { workspace = true }
 rand = { workspace = true }
 chrono = "0.4"
 phonenumber = "0.3"
+unicode-normalization = "0.1"
 thread-priority = "1"
 libc = "0.2"
 

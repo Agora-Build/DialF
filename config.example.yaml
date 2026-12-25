@@ -9,7 +9,7 @@
 # job file's directory. So a config + its jobs + recordings can live in one folder and move
 # together. mac and Linux alike.
 
-# shared_key: change-me            # must match the phone app's shared key
+# shared_key: change-me            # must match the DialF Phone app's shared key
 # ws_bind: "0.0.0.0:8765"          # phone WebSocket server bind
 # instance_name: dialfd            # mDNS instance name
 # control_socket: /tmp/dialfd.sock  # optional. Unset = a per-user default by install scope
@@ -20,8 +20,15 @@
 # control_socket_group: dialf        #   group that owns the socket (auto-created by the installer)
 # control_socket_mode: "0660"        #   octal perms — group can connect, others can't
 
+# Phones to drive over Bluetooth instead of the DialF Phone app: iPhones, Android or
+# other phones (only iPhones tested).
+# Pair them with this computer first.
+# `dialf devices bluetooth` lists the names. A paired phone not named here is never touched.
+# bluetooth_phones:
+#   - "Ann's iPhone"
+
 # Inbound routing: each number is auto-answered when it rings. A null/empty value just
-# answers; a job path answers AND runs that job (which should start with `call.answer`).
+# answers; a job path answers AND runs that job (dialfd answers, so a `call.answer` in it is skipped).
 # Relative job paths resolve against THIS config file's directory. For a temporary,
 # no-config override use `dialf run <job>.yaml --autoanswer <numbers>` instead.
 # autoanswer:
@@ -120,7 +127,7 @@ audio:
   # Test a local AI agent entirely in software: DialF plays prompts into BlackHole 2ch (the
   # agent's input) and captures the agent's replies from BlackHole 16ch (its output), recording
   # tx/rx/mix just like the real card. Point the agent at input=BlackHole 2ch, output=BlackHole
-  # 16ch, then `dialf run jobs/blackhole.yaml` (audio-only -> no phone needed). Swap the four
+  # 16ch, then `dialf run server/jobs/blackhole.yaml` (audio-only -> no phone needed). Swap the four
   # lines above for these:
   #   playback_device: "BlackHole 2ch"
   #   capture_device:  "BlackHole 16ch"
@@ -134,7 +141,7 @@ audio:
 #                debugging), so adb/scrcpy work here with no cable. The app reports the port;
 #                `dialf devices --human` shows `adb: <ip>:<port>  <state>` either way. Pair this
 #                host with the phone once (`adb pair`). Opens no port.
-#   share        `dialf devices share --target <serial>` exposes the host's adb server so a
+#   share        `dialf devices share --android --target <serial>` exposes the host's adb server so a
 #                remote machine can run `adb shell`, `install`, `logcat`, `push`/`pull` against
 #                a phone here — plugged in, or connected by `autoconnect`.
 #
@@ -143,7 +150,7 @@ audio:
 # adb_share:
 #   autoconnect: true
 #
-# `dialf devices share --list` shows what is attached; sharing never defaults to everything.
+# `dialf devices share --android --list` shows what is attached; sharing never defaults to everything.
 #
 # The default bind is 0.0.0.0:5939 — reachable from the network. Without `--token` the share
 # is OPEN: anyone who can reach the port can drive the phone. That is fine on a trusted or

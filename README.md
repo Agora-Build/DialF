@@ -1,12 +1,14 @@
 # DialF
 
-Autonomous phone pick/call system. The `dialf` CLI commands a mobile app (the phone, on its
-SIM) to make / answer / reject real calls and send/receive SMS over WiFi, while call audio is
-bridged through a USB sound card on the host, where `dialfd` runs scripted audio
-conversations with voice-activity detection (ten-vad).
+Autonomous phone pick/call system. The `dialf` CLI commands a phone, on its own SIM, to make /
+answer / reject real calls and send/receive SMS — over **WiFi** with the DialF Phone app
+(Android), or over **Bluetooth** with no app (iPhone, Android or other phones). Call audio
+is bridged through a USB sound card on the host, where `dialfd` runs scripted audio conversations
+with voice-activity detection (ten-vad).
 
 ```
-dialf (CLI) ──▶ dialfd (host daemon) ──WiFi──▶ mobile app  ── places/answers call on SIM
+dialf (CLI) ──▶ dialfd (host daemon) ─┬─ WiFi ──────▶ Android with DialF Phone app ────────────────────┐
+                     │                └─ Bluetooth ─▶ iPhone, Android or other phone, no app required ─┴─ calls, texts
                      │
                      └─ USB sound card  ◀──physical──▶  phone headset jack   (all call audio)
 ```
@@ -14,9 +16,14 @@ dialf (CLI) ──▶ dialfd (host daemon) ──WiFi──▶ mobile app  ─�
 - Make / answer / hang up / **reject** calls — `reject --drop` answers then instantly hangs
   up so callers can't reach voicemail (when the carrier won't disable it).
 - **Auto-answer** an allow-list (`autoanswer`); **dual-SIM aware** (`sims`, `call dial --sim`).
-- Read the **call log**, send & receive **SMS**.
+- Send & receive **SMS**, read the **call log**.
 - **Carrier controls**: `voicemail` on/off and raw `mmi`/USSD (reply captured headlessly).
 - **Scripted audio conversations** (YAML + ten-vad), call recording, runtime audio injection.
+- **Calls and texts over Bluetooth**, with no app on the phone (tested with iPhones): see
+  [Phones over Bluetooth](#phones-over-bluetooth). SIM choice, the call log and carrier controls
+  need the app.
+- **iPhone screen, sound and touch in a web browser**: see
+  [DialF Remote](#iphone-screen-sharing-dialf-remote).
 - Works **while the phone is locked**; runs on macOS & Linux, arm64 & x86_64.
 
 **Building DialF into your own product?** See
@@ -25,8 +32,8 @@ dialf (CLI) ──▶ dialfd (host daemon) ──WiFi──▶ mobile app  ─�
 See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the wire protocol + control API,
 [`docs/HARDWARE.md`](docs/HARDWARE.md) for the sound-card bridge wiring + macOS
 microphone/LaunchAgent setup, [`docs/DEVICE_SHARING.md`](docs/DEVICE_SHARING.md) for using a
-phone attached to another machine over adb, and [`app/README.md`](app/README.md) for the
-phone app.
+phone attached to another machine (Android over adb, iPhone in a web browser), and
+[`app/README.md`](app/README.md) for the Android app.
 
 ## Install
 
@@ -90,7 +97,7 @@ every day:
 
 ```sh
 # macOS:  ~/Library/Logs/dialfd.<UTC date>.log      (system service: /var/log/dialfd.<UTC date>.log)
-# Linux:  ~/.local/state/dialf/dialfd.<UTC date>.log
+# Linux:  ~/.local/state/dialf/dialfd.<UTC date>.log  (system service: /var/log/dialfd.<UTC date>.log)
 tail -f ~/Library/Logs/dialfd.$(date -u +%F).log
 ls -t ~/.local/state/dialf/dialfd.*.log | head -1      # Linux: the current file, any time of day
 ```
@@ -130,17 +137,18 @@ platform/arch, including Linux aarch64 / Raspberry Pi.
 
 ## The phone app (DialF Phone)
 
-**DialF Phone** is the Android side — it *is* the phone DialF controls (on its own SIM). It
-carries **no call audio**; it executes commands from `dialfd` and routes call audio to the
-wired headset so the host's USB sound card becomes the call mic/earpiece.
+**DialF Phone** runs on an Android phone that DialF controls over WiFi. (Over Bluetooth no app is
+needed: see [Phones over Bluetooth](#phones-over-bluetooth).) It carries **no call audio**; it
+executes commands from `dialfd` and routes call audio to the wired headset so the host's USB sound
+card becomes the call mic/earpiece.
 
 - **Default dialer** (`ROLE_DIALER` + `InCallService`) → programmatic **dial / answer / hang up / reject**.
 - **Dual-SIM aware** — per-call SIM selection, SIM list with the default tagged.
 - **SMS** send + live inbox forwarding, **call log**, carrier **voicemail** on/off, raw **MMI/USSD**.
-- **Native foreground service** — works while the phone is **locked**, auto-(re)starts on
-  boot / power / network changes, and is Doze-exempt so commands run while it's asleep.
+- **Native foreground service** — works while the phone is **locked**, starts on boot, is revived
+  if the system kills it, and is Doze-exempt so commands run while it's asleep.
 
-Install the APK (Android 9+, sideload — debug-signed):
+Install the APK (Android 10+, sideload — debug-signed):
 
 - Newest build: https://dl.agora.build/dialf/dialf-phone-latest.apk
 - All versions: https://github.com/Agora-Build/DialF/releases
@@ -153,11 +161,14 @@ Full UI/permissions reference: [`app/README.md`](app/README.md).
 
 ## Getting started (end-to-end)
 
-Host (the computer running `dialfd`) and phone on the **same WiFi**. Minimal manual run:
+These steps are for an Android phone with the app, on the **same WiFi** as the host (the computer
+running `dialfd`). For an iPhone, or any phone without the app, do steps 1–4, then
+[pair it over Bluetooth](#phones-over-bluetooth) instead of steps 5–6.
 
 1. **Install the CLI** on the host (macOS/Linux): `npm install -g @agora-build/dialf`.
-2. **Configure `dialfd`** — create `~/.config/dialf/config.yaml` with a `shared_key` and your
-   sound-card devices (copy [`config.example.yaml`](config.example.yaml); see *Configuration*).
+2. **Configure `dialfd`** — create `~/.config/dialf/config.yaml` with a `shared_key` (for the
+   app) and your sound-card devices (copy
+   [`config.example.yaml`](config.example.yaml); see *Configuration*).
 3. **Start the daemon**: `dialf daemon` (foreground), or install it as a service (above). On
    macOS use `dialf service install --user` if you need call **recording**.
 4. **Wire the sound card** to the phone's headset jack ([`docs/HARDWARE.md`](docs/HARDWARE.md)).
@@ -169,18 +180,20 @@ Host (the computer running `dialfd`) and phone on the **same WiFi**. Minimal man
 7. **Verify** on the host: `dialf devices` — the phone should appear.
 8. **Drive it**:
    ```sh
-   dialf sims <device>                         # which SIMs are in the phone
+   dialf sims <device>                         # which SIMs are in the phone (app only)
    dialf call dial <device> +15551234          # place a call
    dialf sms send <device> +15551234 "hi"      # send a text
-   dialf call list <device> --human            # read the call log
+   dialf call list <device> --human            # read the call log (app only)
    ```
 9. **Run a scripted call** (needs the audio bridge):
    `dialf run server/jobs/outbound-call.yaml --device <device>`.
 
-(`<device>` is the id from `dialf devices`; omit `--device`/`<device>` when exactly one phone
-is connected.)
+(`<device>` is the id from `dialf devices`. `dialf run` can go without `--device` when exactly one
+phone is connected; the other commands always need the id.)
 
 ### The phone stays "disconnected"
+
+This is about the app, over WiFi. For a phone over Bluetooth, `dialf devices bluetooth` says why.
 
 When no phone is connected, `dialf devices --human` (or plain `dialf devices` in a terminal) prints
 what on the host is keeping it out, with the fix for your OS. The same diagnosis is logged when
@@ -196,8 +209,9 @@ what on the host is keeping it out, with the fix for your OS. The same diagnosis
   | Fedora | `sudo dnf install avahi-tools && sudo systemctl enable --now avahi-daemon` |
   | NixOS | `services.avahi = { enable = true; openFirewall = true; publish = { enable = true; userServices = true; }; };` |
 
-  Then restart dialfd — `dialf service restart --user` for a per-user service,
-  `sudo dialf service restart` for the system one: `dialfd` advertises only when it starts.
+  `dialfd` retries by itself, up to 5 minutes apart. To advertise at once, restart it:
+  `dialf service restart --user` for a per-user service, `sudo dialf service restart` for the
+  system one.
 - **A firewall that lets the phone in** on TCP 8765 (`ws_bind`) and UDP 5353 (mDNS):
 
   | Firewall | Fix |
@@ -216,34 +230,76 @@ field.
 
 Start the daemon (or install it as a service, above), then drive it with `dialf`:
 
-```sh
-dialf daemon                                   # run dialfd (control socket + WS + mDNS)
-dialf devices                                  # list connected phones (add --human for a readable list)
-dialf sims <device>                            # list SIMs (slot/number/carrier, default tagged)
+**Daemon and service**
 
-dialf call dial   <device> <number> [--sim N]  # place a call (default SIM if --sim omitted)
+```sh
+dialf daemon [--config <file>]                 # run dialfd in this terminal
+dialf service install [--user] [--config <file>]           # run it in the background
+dialf service start | stop | restart | status | uninstall [--user]
+dialf --version                                # CLI and running daemon versions
+dialf <command> --help                         # every option, explained
+```
+
+**Phones**
+
+```sh
+dialf devices [--human]                        # connected phones, over WiFi or Bluetooth
+dialf devices bluetooth                        # phones paired with this computer
+dialf sims <device>                            # SIMs: slot, number, carrier  (app only)
+```
+
+**Calls and texts** — commands marked *app only* need the DialF Phone app, so not over Bluetooth
+
+```sh
+dialf call dial   <device> <number> [--sim N]  # place a call (--sim: app only)
 dialf call answer <device>                     # answer the ringing call
 dialf call hangup <device>                     # end the active call
-dialf call reject <device> [--drop]            # decline ringing call (--drop = answer+hangup)
-dialf call list   <device> [--human]           # read the call log (JSON, or --human)
+dialf call reject <device> [--drop]            # decline it (--drop = answer, then hang up)
+dialf call list   <device> [--human]           # the call log  (app only)
 
 dialf sms send <device> <to> <body>            # send a text
-dialf sms list <device> [--human]              # read recent texts (JSON, or --human)
+dialf sms list <device> [--human]              # read recent texts
 
-dialf voicemail off <device> [--sim N]                  # disable carrier voicemail
-dialf voicemail on  <device> [--number <vm#>] [--sim N] # re-enable
-dialf mmi <device> <code> [--sim N]            # (advanced) raw MMI/USSD code, returns the reply
+dialf voicemail off <device> [--sim N]         # disable carrier voicemail  (app only)
+dialf voicemail on  <device> [--number <vm#>] [--sim N]    # re-enable it  (app only)
+dialf mmi <device> <code> [--sim N]            # raw MMI/USSD code  (app only)
+```
 
-dialf run  <job.yaml> [--device <id>] [--name <label>]   # run a scripted job once
-dialf run  <job.yaml> --autoanswer <numbers>   # serve: answer those numbers with this job (Ctrl-C reverts)
-dialf play <file>                              # inject audio out the sound card
-dialf manifest                                 # which job steps this build implements
-dialf --version                                # CLI + running daemon (dialfd) versions
+**Jobs and auto-answer**
 
-dialf devices share --list                     # adb devices attached to this host
-dialf devices share --target <serial> [--token] [--expire-after N] [--forward-port P]
-dialf devices share --status | --stop          # what's shared / close it
-dialf devices connect <host> --token <dvs_…>   # reach a token-protected share (runs until Ctrl-C)
+```sh
+dialf run <job.yaml> [--device <id>] [--name <label>] [--record-dir <dir>]   # run once
+dialf run <job.yaml> --autoanswer <numbers>    # answer those numbers with it, until Ctrl-C
+dialf play <file>                              # play audio out the sound card
+dialf manifest [--daemon]                      # the job steps this build implements
+
+dialf override autoanswer [<number>[=<job.yaml>]...] [--inline]   # replace the auto-answer list
+dialf override record-dir <dir>                # save recordings elsewhere
+dialf override show
+dialf override clear [--autoanswer] [--record-dir]   # a dialfd restart also clears them
+```
+
+**Share a phone** — `--android` over adb, or `--ios` as a web page; one of the two is required
+
+```sh
+dialf devices share --android --list           # Android phones attached to this host
+dialf devices share --android --target <serial> [--token] [--expire-after <s>] [--bind <addr>]
+                    [--forward-port <ports>]   # for scrcpy and similar
+dialf devices share --android --all            # every attached one, and any plugged in later
+dialf devices share --android --status | --stop
+dialf devices connect <host> --token <dvs_…>   # reach a token-protected share, until Ctrl-C
+
+dialf devices ios-setup --target "<iPhone name>" [--team <id>] [--bundle-id <id>]   # once
+dialf devices share --ios --target "<iPhone name>" [--token] [--expire-after <s>] [--bind <addr>]
+dialf devices share --ios --all                # every attached iPhone that is set up
+dialf devices share --ios --list | --status | --stop
+```
+
+**Move a setup to another machine**
+
+```sh
+dialf export [<folder>] [-o <file.zip>] [--config <file>]
+dialf import <folder or .zip> [--override] [--no-restart]
 ```
 
 `<device>` is the id the phone registered as (see `dialf devices`). `dialf` talks to `dialfd`
@@ -277,7 +333,7 @@ def call(op, **fields):
         raise RuntimeError(resp.get("error"))
     return resp.get("data")
 
-print(call("server.info"))     # {'version': '0.3.10', 'microphone': 'authorized', ...}
+print(call("server.info"))     # {'version': '0.3.25', 'microphone': 'authorized', ...}
 result = call("job.run", name="demo", steps=[
     {"type": "call.dial", "number": "+15551234"},
     {"type": "call.wait_answered", "timeout_ms": 30000},
@@ -304,19 +360,19 @@ The full guide — finding the socket in every install mode, inbound calls, ever
 deployment: [`docs/INTEGRATION.md`](docs/INTEGRATION.md). Field reference:
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
-## Sharing a phone with another machine
+## Sharing an Android phone with another machine
 
-The phone is plugged into machine **A**; you want `adb` on machine **B**. `dialf devices share`
+The phone is plugged into machine **A**; you want `adb` on machine **B**. `dialf devices share --android`
 exposes A's adb server so B can run `adb shell`, `install`, `logcat`, `push`/`pull` as if the
 phone were plugged into B. Useful on a LAN or a Netbird/Tailscale/VPN overlay.
 
 ```sh
 # on A — what can I share?
-dialf devices share --list
+dialf devices share --android --list
 # 4B2B1C   device   Pixel 9 Pro
 
 # on A — share it
-dialf devices share --target 4B2B1C
+dialf devices share --android --target 4B2B1C
 ```
 
 That prints where to connect, when the share expires, and a warning if it's open. Then on B:
@@ -350,7 +406,7 @@ finds nothing to connect to. Share the range scrcpy picks from, then on B:
 
 ```sh
 # on A
-dialf devices share --target <serial> --forward-port 27183-27199
+dialf devices share --android --target <serial> --forward-port 27183-27199
 
 # on B
 export ADB_SERVER_SOCKET=tcp:<A-address>:5939     # scrcpy has no -H flag
@@ -375,11 +431,11 @@ pixel-9-pro-9657     Pixel 9 Pro      192.168.100.179  seen 1s ago   idle
 ```
 
 When adb connected the phone by itself (it does after pairing), the line ends with
-`(adb -s <name>)` — the serial to pass to `adb -s` or `dialf devices share --target`.
+`(adb -s <name>)` — the serial to pass to `adb -s` or `dialf devices share --android --target`.
 
 Turn on `adb_share.autoconnect` and dialfd keeps the phone connected in this host's adb server,
-reconnecting after drops and port changes — so adb, scrcpy and `dialf devices share` all work
-with no cable at all:
+reconnecting after drops and port changes — so adb, scrcpy and `dialf devices share --android`
+all work with no cable at all:
 
 ```yaml
 adb_share:
@@ -397,21 +453,89 @@ server. Start the service (or the adb server) from a plain Terminal window, not 
 tmux macOS never grants it, and `adb connect` fails with `No route to host` even though the
 network is fine. `dialf devices` reports this as `blocked_local_network`.
 
+## Phones over Bluetooth
+
+The host can drive a phone's **calls and texts** over Bluetooth, with nothing to install on the
+phone. This is the way to use an iPhone, which can't run DialF Phone. It relies on the standard
+hands-free and message services, so **Android and other phones that offer them should work too, but
+only iPhones have been tested**. For Android the DialF Phone app does more (SIM choice, call log, voicemail). Use one or the other
+for a given phone: with both it is listed twice, and both would answer its calls.
+
+Pair the phone with the computer (macOS: System Settings → Bluetooth; Linux: your desktop's
+Bluetooth settings or `bluetoothctl`), then:
+
+```sh
+dialf devices bluetooth          # paired phones, and which ones DialF drives
+```
+
+```yaml
+bluetooth_phones:                # config.yaml; restart dialfd afterwards
+  - "Ann's iPhone"
+```
+
+It then shows up in `dialf devices` like any other phone, and `call dial/answer/hangup/reject`,
+`autoanswer` and job scripts use it the same way:
+
+```
+bt-ddeeff            Ann's iPhone     bluetooth        seen 3s ago   idle
+  mobile service: yes   signal 4/5   battery 5/5
+  texts: on
+```
+
+- **Texts need permission on the phone.** iPhone: Settings → Bluetooth → ⓘ next to this
+  computer → message notifications. If it isn't there, start dialfd once and open that page
+  again. Android: allow message access when it asks, or in the paired computer's Bluetooth
+  settings. Then `sms send` and `sms list` work, and new texts arrive within a few seconds.
+  "Sent" means the phone accepted the text; `dialf devices --human` shows whether texts are on.
+- **Bluetooth carries no call audio.** It is meant to go through the sound card as with
+  Android; DialF closes any Bluetooth audio link the phone opens. The sound-card path has
+  **not been tested over Bluetooth yet**.
+- DialF connects only to phones named in `bluetooth_phones`, never to one that is merely paired.
+  macOS asks once for Bluetooth access.
+- A caller matches `autoanswer` even when the phone reports the number in national form. Hidden
+  or ambiguous numbers are left ringing.
+- **Linux** needs BlueZ (`bluetoothctl`), and the phone paired on its default adapter. Dialing,
+  hanging up and texts are tested with an iPhone; answering is tested only on macOS. If
+  hands-free is reported as in use, another program holds it, usually WirePlumber or oFono.
+  WirePlumber's `hfp_hf` role can be turned off by leaving it out of `bluez5.roles`.
+- Not available: call log, SIM choice, `mmi`, `voicemail` (each says so). Only full phone
+  numbers are dialed — no emergency numbers, short codes or `*`/`#` codes. A second call waiting
+  behind the first is ignored.
+
+## iPhone screen sharing (DialF Remote)
+
+See, hear and control an iPhone from any web browser. The iPhone needs a cable to a **Mac with
+Xcode**, signed in to an Apple account (a free one works, but needs `ios-setup` every 7 days).
+
+```sh
+dialf devices ios-setup --target "Ann's iPhone"        # once; builds and signs the helper app
+dialf devices share --ios --target "Ann's iPhone"      # prints the address to open
+```
+
+Repeat `--target` for several iPhones, or use `--all`. As with Android, the share is **open to the
+network by default** and closes after an hour; `--token` adds separate codes to view and to
+control. Setup, several phones, security and limits:
+[`docs/DEVICE_SHARING.md`](docs/DEVICE_SHARING.md#iphone-in-a-web-browser-dialf-remote).
+
 ## How It Works
 
 Two independent planes:
 
-- **Control plane (WiFi):** app ↔ `dialfd` over WebSocket (mDNS discovery + shared key) —
-  dial / answer / reject / SMS / call-log / heartbeat. No audio. The app runs a native
-  foreground service, so it works while the phone is locked and resumes on reboot.
+- **Control plane (WiFi or Bluetooth):** dial / answer / reject / SMS. No audio.
+  - *WiFi:* the DialF Phone app ↔ `dialfd` over WebSocket (mDNS discovery + shared key). Also
+    call log, SIM choice and carrier codes. The app runs a native foreground service, so it works
+    while the phone is locked and resumes on reboot.
+  - *Bluetooth:* `dialfd` connects to the paired phone itself, as a car kit would.
 - **Audio plane (physical):** phone headset jack ↔ USB sound card on the host. `dialfd` owns
-  the audio engine, VAD, recording, and the YAML job runner. (Android blocks apps from
-  capturing cellular-call audio, so audio is bridged physically — never over WiFi.)
+  the audio engine, VAD, recording, and the YAML job runner. (Phones don't let apps
+  capture cellular-call audio, so audio is bridged physically — never over WiFi or
+  Bluetooth.)
 
 ### Scripted jobs (YAML)
 
 A job is a list of steps run in order. Examples in `server/jobs/`:
-`sample.yaml` (answer + two-turn exchange), `outbound-call.yaml` (dial → greet → Q&A → SMS →
+`sample.yaml` (answer + two-turn exchange), `live-call.yaml` (dial → two prompts → hangup),
+`outbound-call.yaml` (dial → greet → Q&A → SMS →
 hangup), `inbound-call.yaml` (auto-answer conversation), `live-call-pilot.yaml`
 (answer → play → wait → text → hangup), `record-only.yaml` (record the sound card only — no
 call; any app's audio), `blackhole.yaml` (evaluate an AI agent over **BlackHole** virtual audio — no
@@ -488,8 +612,8 @@ configured job file fails to load, the call is still answered (plain answer, log
 ### Sound-card bridge + recording
 
 A USB sound card bridges the phone and host: card **output → phone mic** (inject prompts),
-card **input ← phone earpiece** (capture the far end). A recorded job writes (paths returned
-by `dialf run`):
+card **input ← phone earpiece** (capture the far end). A recorded job writes three files (paths
+returned by `dialf run`), where `<job>` is `dialf-job[-<name>]-<timestamp>`:
 
 - `<job>-rx.wav` — captured from the card (the phone / far end), written **exactly as the
   capture tool delivers it** at `audio.sample_rate` / `audio.channels` — dialf never resamples
@@ -560,12 +684,14 @@ bake it into the service with `dialf service install --config <path>` — `--con
 option; client commands like `dialf devices`/`run` don't take it):
 
 ```yaml
-shared_key: change-me              # must match the app's shared key
+shared_key: change-me              # must match the app's shared key (Bluetooth doesn't use it)
 ws_bind: "0.0.0.0:8765"            # phone WebSocket server bind
 instance_name: dialfd              # mDNS instance name
 autoanswer:                        # inbound routing: number → optional job path
   "+15551234": jobs/inbound-call.yaml   # answer, then run this job
   "+15559876":                          # answer only
+bluetooth_phones:                  # paired phones to drive over Bluetooth, without the app
+  - "Ann's iPhone"
 audio:
   capture_device: "plughw:1,0"     # macOS: the CoreAudio device name, e.g. "USB Audio Device"
   playback_device: "plughw:1,0"
@@ -648,7 +774,7 @@ Layout:
   - `crates/dialf/` — the `dialf` binary + library (CLI, protocol, audio engine, jobs)
   - `crates/ten-vad-sys/` — FFI bindings to ten-vad (built from source)
   - `jobs/` — sample jobs
-- `app/` — Flutter + Kotlin phone app ([`app/README.md`](app/README.md))
+- `app/` — Flutter + Kotlin Android app ([`app/README.md`](app/README.md))
 - `samples/` — ready-to-use voice prompts for the sample jobs
 - `docs/` — [`INTEGRATION.md`](docs/INTEGRATION.md), [`PROTOCOL.md`](docs/PROTOCOL.md),
   [`HARDWARE.md`](docs/HARDWARE.md), [`DEVICE_SHARING.md`](docs/DEVICE_SHARING.md)
@@ -656,7 +782,8 @@ Layout:
 
 ### Release
 
-Tag `vX.Y.Z` (via `scripts/release.sh`) triggers `.github/workflows/release.yml`.
+Pushing a `vX.Y.Z` tag triggers `.github/workflows/release.yml`. The steps are in
+[`AGENTS.md`](AGENTS.md#releasing).
 
 ## License
 

@@ -1,7 +1,7 @@
 {
   "name": "@agora-build/dialf",
   "version": "0.1.53",
-  "description": "DialF — autonomous phone pick/call daemon (dialfd) + CLI",
+  "description": "DialF — make and answer real phone calls and send texts from the command line, on Android or iPhone, over WiFi or Bluetooth",
   "bin": {
     "dialf": "bin/dialf.js"
   },

@@ -1,8 +1,9 @@
 # DialF Phone (Android app)
 
-The phone side of DialF. It carries **no call audio** — it places/answers/rejects calls,
-sends/reads SMS, reads the call log/SIMs, and toggles carrier voicemail on command from
-`dialfd`. Call audio is bridged physically through the host's USB sound card; the app's only
+The Android side of DialF; it connects to `dialfd` over WiFi. (Over
+[Bluetooth](../README.md#phones-over-bluetooth) DialF needs no app on the phone, but can do less.)
+It carries **no call audio** — it places/answers/rejects calls, sends/reads SMS, reads the call
+log/SIMs, and toggles carrier voicemail on command from `dialfd`. Call audio is bridged physically through the host's USB sound card; the app's only
 audio role is **routing the call to the wired headset** so the bridge can capture/inject it
 (see the top-level [`README.md`](../README.md) and [`docs/HARDWARE.md`](../docs/HARDWARE.md)).
 
@@ -21,14 +22,17 @@ App id: `build.agora.dialf_phone`.
   (`ConnForegroundService`), independent of the Flutter UI — works **while locked**, and
   stays up as long as possible (see below).
 
+- Reports the phone's **wireless-debugging** address, so `dialfd` can keep adb connected without a
+  cable ([guide](../docs/DEVICE_SHARING.md#no-cable-wireless-debugging)).
+
 ## Staying connected
 
 The control plane is built to survive sleep, reboots, and network changes:
 
 - **Foreground service** holds the WebSocket; `START_STICKY` + `onTaskRemoved` restart it if
   it's killed or the app is swiped away.
-- **Auto-start** on boot (`BootReceiver`), on app open, and on power/wifi/battery/app-update
-  broadcasts (`KeepAliveReceiver`).
+- **Auto-start** on boot (`BootReceiver`), on app open, after an app update, and from an alarm
+  about every 15 minutes that revives the service if the system killed it (`KeepAliveReceiver`).
 - **Battery-optimization exemption** (requested on launch) puts the app on the Doze allowlist,
   so commands are delivered and execute even when the phone is asleep.
 - **Reconnect backoff** is exponential and charge-aware (tight while charging, relaxed on
@@ -62,11 +66,11 @@ The UI is just config/status; the service is what matters at runtime.
 | Shared key | must match `dialfd`'s `shared_key` |
 | dialfd address | `host:port` to pin a daemon; **blank = auto-discover via mDNS** |
 | Route calls to wired headset | use the USB sound-card bridge for call audio (default on) |
-| Keep app running | auto-(re)start on boot/power/network/swipe (default on) |
+| Keep app running | auto-(re)start on boot, app update, swipe, or after a kill (default on) |
 
 ## Install (prebuilt APK)
 
-Sideload the prebuilt APK (Android 9+, debug-signed) — no toolchain needed:
+Sideload the prebuilt APK (Android 10+, debug-signed) — no toolchain needed:
 
 - Newest build: https://dl.agora.build/dialf/dialf-phone-latest.apk
 - All versions: https://github.com/Agora-Build/DialF/releases

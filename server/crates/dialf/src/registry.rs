@@ -107,6 +107,9 @@ pub struct DeviceInfo {
     /// don't report it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adb: Option<crate::adb_link::AdbStatus>,
+    /// Present on a phone driven over Bluetooth hands-free instead of the app (`bluetooth`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bluetooth: Option<crate::bluetooth::BtStatus>,
 }
 
 /// Registry of devices keyed by id.
@@ -212,6 +215,7 @@ mod tests {
             last_seen_ms,
             current_call: None,
             adb: None,
+            bluetooth: None,
         }
     }
 

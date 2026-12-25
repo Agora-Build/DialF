@@ -5,10 +5,9 @@
 # isn't driving the call here, only recording the bridge. With audio.record_dir set it
 # writes <job>-rx.wav (card input), <job>-tx.wav (what this job plays) and <job>-mix.wav.
 #
-#   dialf run jobs/record-only.yaml --device <device>
+#   dialf run server/jobs/record-only.yaml
 #
-# `--device` is only the job target for `dialf run` to resolve (a phone must be connected),
-# but the audio steps use the sound card, not the phone — no call is involved.
+# No phone needs to be connected: the audio steps use only the sound card.
 
 - type: audio.play
   file: ../../samples/prompt-en-1.wav

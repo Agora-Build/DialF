@@ -1,6 +1,6 @@
-# DialF — live call through the MiniFuse 2 sound-card bridge.
+# DialF — live call through the sound-card bridge.
 #
-#   dialf run jobs/live-call.yaml --device pixel-9-pro-7867
+#   dialf run server/jobs/live-call.yaml --device <device>
 #
 # Places a real call, plays two prompts, and records the conversation. With
 # audio.record_dir set (see config), the call is written to <job>-rx.wav (far end),

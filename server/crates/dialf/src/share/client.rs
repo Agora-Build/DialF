@@ -84,7 +84,7 @@ fn describe_refusal(line: &str) -> String {
     match line.strip_prefix("ERR ") {
         Some("auth failed") => {
             "share rejected the token — it must be the one the host printed when it ran \
-             `dialf devices share --token` (a restarted share issues a new one)"
+             `dialf devices share --android --token` (a restarted share issues a new one)"
                 .to_string()
         }
         Some("bad magic") => {

@@ -5,7 +5,7 @@
 # text a confirmation -> hang up.
 #
 # Run it against a connected phone:
-#   dialf run jobs/outbound-call.yaml --device phone1
+#   dialf run server/jobs/outbound-call.yaml --device <device>
 #
 # Audio is bridged through the host's USB sound card (see config audio.*). If
 # `audio.record_dir` is set, the whole call is recorded to <job>-rx/tx/mix.wav.

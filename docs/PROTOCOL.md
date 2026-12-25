@@ -2,11 +2,13 @@
 
 Three interfaces:
 
-1. **Phone ↔ dialfd** — JSON over WebSocket (the control plane, over WiFi).
+1. **Phone ↔ dialfd** — JSON over WebSocket (the control plane, over WiFi). A phone over Bluetooth
+   doesn't use it; see [Phones over Bluetooth](#phones-over-bluetooth).
 2. **dialf/tools → dialfd** — line-delimited JSON over a local Unix socket (the control API).
 3. **`dialf` CLI** — a thin client over interface 2.
 
-All message types are tagged by a `type` field. Source of truth: `protocol.rs`.
+Phone messages are tagged by a `type` field, control requests by `op`. Source of truth:
+`server/crates/dialf/src/protocol.rs`.
 
 ---
 
@@ -14,13 +16,13 @@ All message types are tagged by a `type` field. Source of truth: `protocol.rs`.
 
 The phone connects to `ws://<host>:8765` (discovered via mDNS `_dialfd._tcp`, or a fixed
 address). The **first frame must be `hello`** with the correct shared key, or the socket is
-closed.
+closed (code 4001 for a wrong key).
 
 ### Phone → dialfd
 
 | `type`       | Fields                                                                 |
 |--------------|-----------------------------------------------------------------------|
-| `hello`      | `device_id`, `name`, `key`, `caps[]`, `app_version?`                   |
+| `hello`      | `device_id`, `name`, `key`, `instance_id`, `caps[]?`, `app_version?`. `instance_id` is random per app launch: a new one means the app restarted, and ends the running job |
 | `heartbeat`  | `ts`, `battery?`, `adb?` — sent right after `hello`, then ~every 30s, and at once when `adb` changes |
 | `call_state` | `call_id`, `state` (`dialing`/`ringing`/`active`/`ended`), `number?`, `direction` (`in`/`out`), `disconnect_cause?` (raw Android Telecom integer code on `ended`). `dialing` = connecting or waiting for answer; `active` = answered/connected |
 | `sms`        | `direction` (`in`/`out`), `from?`, `to?`, `body`, `ts`                 |
@@ -33,7 +35,8 @@ closed.
 
 ### dialfd → phone
 
-A single frame, `cmd`, carrying `cmd_id` plus a flattened **action**:
+`heartbeat_ack` answers each `heartbeat`, so the app can tell the daemon is alive. Everything else
+is a `cmd` frame, carrying `cmd_id` plus a flattened **action**:
 
 | action          | Fields           | Effect                                          |
 |-----------------|------------------|-------------------------------------------------|
@@ -47,15 +50,12 @@ A single frame, `cmd`, carrying `cmd_id` plus a flattened **action**:
 | `list_sims`     | —                | report active SIMs (replies as one `sims` frame) |
 | `mmi`           | `code`, `sim_sub_id?` | run a raw MMI/USSD code (low-level); replies `mmi_result` |
 | `set_voicemail` | `enabled`, `number?`, `sim_sub_id?` | enable/disable voicemail; device maps to its mechanism (Android: GSM MMI). Replies `voicemail_result` |
-| `set_autoanswer`| `numbers[]`      | replace the phone's local auto-answer list      |
 
 **Auto-answer:** `dialfd` owns the routing (config `autoanswer`, a number→optional-job map,
 plus any live `dialf run --autoanswer` override). On an inbound `call_state{state:ringing}`
 whose `number` matches, `dialfd` either sends `answer` (answer-only) or answers and runs the
 mapped job. One sound card → one call at a time, so a match while a job is already running is
 skipped + logged.
-
----
 
 ### Wireless adb
 
@@ -78,7 +78,7 @@ dialfd adds it to that device in `devices.list`:
 
 ```jsonc
 "adb": { "endpoint": "192.168.100.179:41195",   // ip:port
-         "serial": "adb-….\_adb-tls-connect._tcp",  // what adb lists it as, when connected
+         "serial": "adb-…._adb-tls-connect._tcp",  // what adb lists it as, when connected
          "state": "connected", "detail": "…" }
 ```
 
@@ -113,8 +113,8 @@ fields; the response echoes `id` and carries `ok`, optional `data`, and `error`.
 
 | `op`           | Fields                          | Returns                                |
 |----------------|---------------------------------|----------------------------------------|
-| `server.info`  | —                               | `{version, ten_vad, microphone, capture, sox, ws_bind, mdns, config_path, overrides?}` (the daemon's own) |
-| `devices.list` | —                               | array of devices (see *Wireless adb*) |
+| `server.info`  | —                               | `{version, ten_vad, microphone, capture, sox, ws_bind, mdns, config_path, bluetooth?, overrides?}` (the daemon's own) |
+| `devices.list` | —                               | `[{id, name, addr, last_seen_ms, current_call, adb?, bluetooth?}]` (see [Wireless adb](#wireless-adb), [Phones over Bluetooth](#phones-over-bluetooth)) |
 | `call.dial`    | `device`, `number`, `sim_sub_id?` | `{dialed, sim_sub_id}`               |
 | `call.answer`  | `device`                        | ok                                     |
 | `call.hangup`  | `device`                        | ok                                     |
@@ -132,10 +132,18 @@ fields; the response echoes `id` and carries `ok`, optional `data`, and `error`.
 | `override.set` | `record_dir?`, `autoanswer?`    | active overrides (§ *Runtime overrides*) |
 | `override.show` | —                              | active overrides                       |
 | `override.clear` | `record_dir?`, `autoanswer?` (bools) | active overrides                 |
+| `job.cancel`   | `force?`                        | `{cancelled, force}` — send it on a second connection |
 | `job.status`   | `job_id`                        | (not tracked yet)                      |
+| `share.start`  | `targets[]` \| `all`, `profile?`, `bind?`, `token?`, `expire_after?`, `forward_ports?` | the running share, with its `token` once |
+| `share.devices` | `profile?`                     | `{devices:[...]}` — what can be shared |
+| `share.status` | `profile?`                      | `{running, ...}`                       |
+| `share.stop`   | `profile?`                      | `{stopped, ...}`                       |
 
 `sms.list` asks the phone to report its inbox, waits briefly for the `sms` frames, then
-returns what it has recorded.
+returns what it has recorded. Over Bluetooth it waits for the whole list.
+
+The `share.*` requests are for Android phones over adb unless `profile` is `"ios"`; see
+[iPhone screen sharing](#iphone-screen-sharing) and [DEVICE_SHARING.md](DEVICE_SHARING.md).
 
 ### The `job.run` result
 
@@ -235,7 +243,7 @@ steps this build implements and which spec it targets — so a client can check 
 before dispatching a job instead of discovering a missing step mid-call:
 
 ```jsonc
-{ "executor": "dialf", "version": "0.3.7", "spec_version": "0.1",
+{ "executor": "dialf", "version": "0.3.25", "spec_version": "0.1",
   "steps": ["call.dial", "audio.wait_for_speech_start", …],
   "inline_orchestrated": ["sms.send", "control.wait", "control.log"],
   "extensions": [] }
@@ -281,35 +289,41 @@ recordings: `job.run`'s per-run `record_dir` > `override.set` > `config.yaml`.
 client (`dialf run --autoanswer`) reverts to config on exit. Only one serve session is allowed
 at a time — a second `autoanswer.serve` is rejected with an error response.
 
+### Phones over Bluetooth
+
+A phone named in `bluetooth_phones` is listed in `devices.list` like any other, with an id of
+`bt-` plus the end of its Bluetooth address, `addr: null`, and:
+
+```jsonc
+"bluetooth": { "service": true,   // has mobile service
+               "signal": 3,       // 0–5
+               "battery": 5,      // 0–5
+               "texts": "on" }    // or why texts don't work
+```
+
+Fields the phone hasn't reported are left out. `server.info` then also has `bluetooth`: each
+configured name with `connected`, or why it isn't. `call.dial`, `call.answer`, `call.hangup`,
+`call.reject`, `sms.send` and `sms.list` work as usual; SIM choice, the call log, voicemail and
+MMI codes return an error.
+
+### iPhone screen sharing
+
+`share.start`, `share.devices`, `share.stop` and `share.status` act on the iPhone share when given
+`"profile": "ios"`; it is separate from the adb share. `share.start` takes iPhone names in
+`targets`, or `all`, plus `bind`, `token` and `expire_after`. It answers before the phones are
+ready: poll `share.status` until `ready` is true. `phones` has one entry per phone,
+`{name, ready, note, video_problem}`: `note` says what is happening until it is ready, and
+`video_problem` why its page fell back to pictures without sound. One phone's page is at `/`; with
+several, `/` lists them and they are at `/1/`, `/2/`… in that order. After `all`, `skipped` says
+which connected phones were left out, and why. With `token`, the reply to `share.start` carries
+`codes: {view, control}`, once.
+
 ---
 
 ## 3. `dialf` CLI
 
-```
-dialf daemon                                   run dialfd (control socket + WS + mDNS)
-dialf devices [--human]                        list connected phones
-dialf sims <device>                            list the device's active SIMs (default tagged)
-dialf call dial   <device> <number> [--sim N]  place a call (default SIM if --sim omitted)
-dialf call answer <device>                      answer the ringing call
-dialf call hangup <device>                      end the active call
-dialf call reject <device> [--drop]             decline ringing call (--drop = answer+hangup, no voicemail)
-dialf call list   <device> [--human]           read the call log (--human = readable times/numbers/durations)
-dialf voicemail off <device> [--sim N]         disable carrier voicemail (MMI #004#)
-dialf voicemail on  <device> [--number N] [--sim N]  re-enable (*004# or **004*N#)
-dialf mmi <device> <code> [--sim N]            (advanced) send a raw MMI/USSD code
-dialf sms send <device> <to> <body>            send a text
-dialf sms list <device> [--human]              read recent texts (--human = readable)
-dialf run  <job.yaml> [--device <id>]          run a YAML job once
-dialf run  <job.yaml> --autoanswer <numbers>   serve: answer those numbers with this job (foreground; Ctrl-C reverts)
-dialf play <file>                              inject audio out the sound card
-dialf manifest [--daemon]                      print the capability manifest (--daemon: ask the running one)
-dialf service install|uninstall|start|stop|status [--user]   (install also takes --config <path>)
-dialf --version                                CLI + running daemon (dialfd) versions
-```
-
-Flags:
-- `--device` — target a specific phone; omit when exactly one is connected.
-- `--user` (service) — install for the current login instead of system-wide (boot).
+Every command is listed in the [README](../README.md#commands), and `dialf <command> --help`
+explains each option.
 
 ---
 
@@ -363,7 +377,9 @@ Example jobs in `server/jobs/`:
 | `outbound-call.yaml` | dial → greet → Q&A → SMS → hang up |
 | `inbound-call.yaml` | auto-answer conversation (the daemon answers; no `call.answer` needed) |
 | `live-call-pilot.yaml` | answer → play → wait → text → hang up |
+| `live-call.yaml` | dial → two prompts, each with a VAD-gated reply → hang up |
 | `record-only.yaml` | record the sound card only — no call; captures any app's audio |
+| `blackhole.yaml` | test an AI agent over BlackHole virtual audio — no phone, no card |
 
 In **auto-answer** mode the daemon answers the call itself, so `call.dial` /
 `call.wait_answered` / `call.answer` in the job are skipped (with a warning). In normal
@@ -375,9 +391,12 @@ In **auto-answer** mode the daemon answers the call itself, so `call.dial` /
 
 | Key              | Meaning                                                  |
 |------------------|----------------------------------------------------------|
-| `shared_key`     | secret the phone must present in `hello`                  |
+| `shared_key`     | secret the app must present in `hello`                    |
 | `control_socket` | path to the local control socket                         |
+| `control_socket_group`, `control_socket_mode` | who may open it on a shared (system) install |
 | `ws_bind`        | `host:port` for the phone WebSocket server (`0.0.0.0:8765`) |
 | `instance_name`  | name advertised via mDNS                                  |
 | `autoanswer`     | map: number → optional job path (null = answer only; path = answer + run that job) |
-| `audio`          | sound-card devices, commands, `record_dir`, `mix_recording`, `mix_channels` |
+| `bluetooth_phones` | names of paired phones to drive over Bluetooth, without the app |
+| `adb_share`      | wireless adb and Android sharing — see `config.example.yaml` |
+| `audio`          | sound-card devices, rate, channels, commands, `record_dir`, `mix_recording`, `mix_channels` |

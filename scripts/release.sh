@@ -16,7 +16,7 @@ fi
 
 echo "version: $cur -> $new"
 perl -0pi -e "s/^version = \"[^\"]+\"/version = \"$new\"/m" server/Cargo.toml
-git add server/Cargo.toml
-git commit -m "release v$new"
+(cd server && cargo check)   # also writes the new version into Cargo.lock
+git commit -m "release v$new" -- server/Cargo.toml server/Cargo.lock
 git tag "v$new"
-echo "tagged v$new — push with:  git push && git push --tags"
+echo "tagged v$new — push with:  git push origin main v$new"

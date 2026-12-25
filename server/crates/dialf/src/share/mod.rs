@@ -1,4 +1,5 @@
-//! Sharing a locally-attached device with another machine.
+//! Sharing a locally-attached Android phone with another machine, over adb. (iPhones are shared
+//! as a web page instead: see [`crate::ios`].)
 //!
 //! The daemon holds the device — `adb` owns the USB (or adb-over-WiFi) connection through its
 //! server on `127.0.0.1:5037`. This module puts an authenticated TCP listener in front of
@@ -18,9 +19,7 @@
 //! `install` and `push`/`pull` behave exactly as they do locally (adb's file transfer is
 //! in-band on the same connection).
 //!
-//! Only the `adb` profile ships today. The transport, auth and lifecycle are generic, so the
-//! iOS analogue — usbmuxd on a Unix socket, redirected with `USBMUXD_SOCKET_ADDRESS` — reuses
-//! all of it; only per-device filtering is protocol-specific and would need its own gate.
+//! The transport, auth and lifecycle are generic; only per-device filtering is adb-specific.
 
 pub mod adb;
 pub mod client;
@@ -43,7 +42,7 @@ pub enum Profile {
 }
 
 impl Profile {
-    /// The token used on the wire, and in `dialf devices share --adb`.
+    /// The token used on the wire, and in `dialf devices share --android`.
     pub fn as_str(self) -> &'static str {
         match self {
             Profile::Adb => "adb",
@@ -424,7 +423,7 @@ impl ShareConfig {
             (false, false) => Ok(Targets::Only(named)),
             (false, true) => bail!(
                 "no devices named — list serials under `targets:` (or set `all: true`); \
-                 `dialf devices share --list` shows what is attached"
+                 `dialf devices share --android --list` shows what is attached"
             ),
         }
     }

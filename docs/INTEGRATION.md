@@ -30,7 +30,7 @@ happened. Three planes do that work:
 
 | Plane | For the phone | What it gives a script |
 |---|---|---|
-| **Control** | dialfd ↔ the DialF Phone app over WiFi | the app's actions — dial, answer, hang up, text |
+| **Control** | dialfd ↔ the DialF Phone app over WiFi, or the phone itself over Bluetooth | the phone's actions — dial, answer, hang up, text |
 | **Media** | USB sound card (or BlackHole) on the headset path | capture what it hears, inject what it should say |
 | **Observation** | rx/tx/mix recordings + timed step outcomes | a readable record of what actually occurred |
 
@@ -56,7 +56,7 @@ against what `server.manifest` lists.
 ### What that means for your code
 
 ```
-  your service ──JSON lines──► /tmp/dialfd-501.sock ──► dialfd ──WiFi WS──► phone
+  your service ──JSON lines──► /tmp/dialfd-501.sock ──► dialfd ──WiFi or Bluetooth──► phone
                                                           │
                                                           └──► sound card ──► rx/tx/mix.wav
                                                                                     │
@@ -109,7 +109,7 @@ line. Every request carries an `id` you choose, echoed back so you can correlate
 {"id": "1", "op": "server.info"}
 // ←
 {"id": "1", "done": true, "ok": true,
- "data": {"version": "0.3.10", "ten_vad": "1.0", "microphone": "authorized",
+ "data": {"version": "0.3.25", "ten_vad": "1.0", "microphone": "authorized",
           "config_path": "/Users/you/.config/dialf/config.yaml"}}
 ```
 
@@ -157,7 +157,7 @@ is not implemented. For a scripted call that is minutes of silence followed by o
 result. Set your read timeout from the job's own worst case — the sum of its
 `timeout_ms`/`end_timeout_ms` values plus slack — not from a default socket timeout, and if you
 need liveness in the meantime, watch the daemon log (`~/Library/Logs/dialfd.<UTC date>.log` on
-macOS, journald on Linux).
+macOS, `~/.local/state/dialf/dialfd.<UTC date>.log` on Linux).
 
 ---
 
@@ -349,13 +349,14 @@ Three constraints:
 
 ## 9. Op reference
 
-Every op takes `device` (omit when exactly one phone is connected) unless noted.
+The `call.*`, `sms.*`, `sims.*`, `mmi.*` and `voicemail.*` ops **require** `device`, an id from
+`devices.list`. `job.run` can omit it when exactly one phone is connected. The rest don't need it.
 
 | `op` | Request fields | `data` on success |
 |---|---|---|
-| `server.info` | — | `{version, ten_vad, microphone, config_path}` |
+| `server.info` | — | `{version, ten_vad, microphone, config_path, …}` — all fields in [PROTOCOL.md](PROTOCOL.md#2-control-api-local-unix-socket) |
 | `server.manifest` | — | `{executor, version, spec_version, steps[], inline_orchestrated[], extensions[]}` |
-| `devices.list` | — (no `device`) | `[{id, name, addr, last_seen_ms, current_call, adb?}]` — `adb`: wireless-debugging state, see [PROTOCOL.md](PROTOCOL.md#wireless-adb) |
+| `devices.list` | — | `[{id, name, addr, last_seen_ms, current_call, adb?, bluetooth?}]` — see [wireless adb](PROTOCOL.md#wireless-adb), [Bluetooth](PROTOCOL.md#phones-over-bluetooth) |
 | `call.dial` | `number`, `sim_sub_id?` | `{dialed, sim_sub_id}` |
 | `call.answer` | — | — |
 | `call.hangup` | — | — |
@@ -366,14 +367,14 @@ Every op takes `device` (omit when exactly one phone is connected) unless noted.
 | `sims.list` | — | `{sims: [...]}` |
 | `mmi.send` | `code`, `sim_sub_id?` | `{code, success, response?}` |
 | `voicemail.set` | `enabled`, `number?`, `sim_sub_id?` | `{enabled, success, response?}` |
-| `audio.play` | `file` (no device needed) | — |
-| `job.run` | `steps[]` \| `path`, `device?`, `name?` | §7 |
+| `audio.play` | `file` | — |
+| `job.run` | `steps[]` \| `path`, `device?`, `name?`, `record_dir?` | §7 |
 | `job.cancel` | `force?` | `{cancelled, force}` |
-| `autoanswer.serve` | `numbers[]`, `path` | streamed events, §8 |
+| `autoanswer.serve` | `numbers[]`, `path`, `device?` | streamed events, §8 |
 | `override.set` | `record_dir?`, `autoanswer?` | active overrides |
 | `override.show` | — | active overrides |
 | `override.clear` | `record_dir?`, `autoanswer?` | active overrides |
-| `share.start` / `share.devices` / `share.stop` / `share.status` | see [DEVICE_SHARING.md](DEVICE_SHARING.md) | |
+| `share.start` / `share.devices` / `share.stop` / `share.status` | see [DEVICE_SHARING.md](DEVICE_SHARING.md); iPhones: [PROTOCOL.md](PROTOCOL.md#iphone-screen-sharing) | |
 
 **Runtime overrides.** `override.set` redirects recordings (`record_dir`) and replaces the
 auto-answer map without touching the owner's config file — the job can be a path, inline
@@ -385,7 +386,9 @@ semantics and precedence: [PROTOCOL.md](PROTOCOL.md#runtime-overrides).
 
 `sms.list`, `call.list` and `sims.list` ask the phone and wait ~800 ms for its reply, then
 return what arrived. They are snapshots of what the daemon has recorded, not a guarantee the
-phone answered — poll again if a just-sent message is missing.
+phone answered — poll again if a just-sent message is missing. Over Bluetooth, `sms.list` waits for
+the whole list or fails with the reason, and `call.list`, `sims.list`, `mmi.send`, `voicemail.set`
+and `sim_sub_id` return an error: they need the DialF Phone app.
 
 **Cancelling.** `job.cancel` with `force: false` stops at the next step boundary and interrupts
 an in-flight `wait_for_speech`, but lets a `play` finish. `force: true` also kills playback
@@ -400,8 +403,8 @@ remaining steps as `skipped`. A cancelled run is a readable result, not a lost o
 
 | `error` contains | Meaning | What to do |
 |---|---|---|
-| `no device specified and not exactly one is connected` | zero or several phones | check `devices.list` at startup; pass `device` |
-| `unknown device` | the phone dropped off WiFi | re-read `devices.list`; the id is stable, the connection is not |
+| `no device specified and not exactly one is connected` | `job.run` without `device`, and zero or several phones | check `devices.list` at startup; pass `device` |
+| `unknown device` | the phone dropped off WiFi or Bluetooth | re-read `devices.list`; the id is stable, the connection is not |
 | `phone busy: a call or recording is already in progress` | another `job.run` holds the card | serialize your own runs; don't retry blindly |
 | `Microphone permission denied` | macOS TCC | grant it — see below |
 | `unknown variant \`audio.…\`` | the daemon is older than your client | this is what §6's manifest check prevents |
@@ -438,7 +441,7 @@ even a job with no audio steps.
 
 ## See also
 
-- [PROTOCOL.md](PROTOCOL.md) — field-level reference for the socket API, the phone WebSocket
-  plane, the YAML step vocabulary, and config.
+- [PROTOCOL.md](PROTOCOL.md) — field-level reference for the socket API, the phone
+  planes (WebSocket and Bluetooth), the YAML step vocabulary, and config.
 - [HARDWARE.md](HARDWARE.md) — the audio bridge: sound card, wiring, channel pinning.
 - [DEVICE_SHARING.md](DEVICE_SHARING.md) — driving a phone attached to a *different* machine.

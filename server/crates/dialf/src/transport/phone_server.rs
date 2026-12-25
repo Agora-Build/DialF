@@ -142,6 +142,7 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, state: DaemonState) ->
         last_seen_ms: now_ms(),
         current_call: prior_call,
         adb: None,
+        bluetooth: None,
     });
     tracing::info!(%device_id, "phone connected");
 
@@ -211,7 +212,7 @@ where
     Ok(())
 }
 
-async fn handle_phone_msg(state: &DaemonState, device_id: &str, msg: PhoneToServer) {
+pub(crate) async fn handle_phone_msg(state: &DaemonState, device_id: &str, msg: PhoneToServer) {
     match msg {
         PhoneToServer::Heartbeat { adb, .. } => {
             if let Some(dev) = state.registry.lock().unwrap().get_mut(device_id) {
@@ -539,6 +540,7 @@ mod tests {
                     direction: Direction::Out,
                 }),
                 adb: None,
+                bluetooth: None,
             });
             let (tx, mut commands) = tokio::sync::mpsc::channel(4);
             state.hub.register(device, tx, Default::default());

@@ -15,7 +15,7 @@ use dialf::config::Config;
 use dialf::protocol::{ControlOp, ControlRequest, ControlResponse};
 
 #[derive(Parser)]
-#[command(name = "dialf", version, about = "Drive a phone's calls via dialfd")]
+#[command(name = "dialf", version, about = "Drive a phone's calls and texts, and share its screen, through dialfd")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -31,8 +31,10 @@ enum OverrideAction {
         path: PathBuf,
     },
     /// Replace the whole auto-answer map: `NUM` answers only, `NUM=JOB.yaml` runs that job.
+    ///
     /// No entries at all = auto-answer nothing (silences config until cleared).
     Autoanswer {
+        /// `NUMBER` or `NUMBER=JOB.yaml`.
         entries: Vec<String>,
         /// Send each job file's *content* instead of its path — the file needn't stay on
         /// disk, and dialfd validates it now.
@@ -41,8 +43,10 @@ enum OverrideAction {
     },
     /// Clear overrides: the named ones, or both when no flag is given.
     Clear {
+        /// Clear only the recordings folder.
         #[arg(long)]
         record_dir: bool,
+        /// Clear only the auto-answer map.
         #[arg(long)]
         autoanswer: bool,
     },
@@ -61,7 +65,9 @@ enum Command {
         #[arg(long)]
         system: bool,
     },
-    /// List connected phones: dialf devices [--human].
+    /// List connected phones; share one, or set up Bluetooth and iPhones.
+    ///
+    /// Without a subcommand it lists the phones connected to dialfd, over WiFi or Bluetooth.
     Devices {
         /// Pretty, human-readable output (one line per phone).
         #[arg(long)]
@@ -81,22 +87,29 @@ enum Command {
         #[command(subcommand)]
         action: SmsAction,
     },
-    /// List the device's active SIMs (slot, number, carrier).
-    Sims { device: String },
-    /// Turn carrier voicemail (conditional call-forwarding) on/off via MMI codes.
+    /// List the phone's active SIMs (needs the DialF Phone app).
+    Sims {
+        /// Phone id from `dialf devices`.
+        device: String,
+    },
+    /// Turn carrier voicemail on or off (needs the DialF Phone app).
+    ///
+    /// Works through MMI codes that change the carrier's conditional call forwarding.
     Voicemail {
         #[command(subcommand)]
         action: VoicemailAction,
     },
-    /// (advanced) Send a raw MMI/USSD code to a device: dialf mmi <device> <code> [--sim N].
+    /// Send a raw MMI/USSD code (advanced; needs the DialF Phone app).
     Mmi {
+        /// Phone id from `dialf devices`.
         device: String,
+        /// The code, e.g. '*#06#' (quote it for the shell).
         code: String,
         /// SIM subscription id (from `dialf sims`); omit for the default SIM.
         #[arg(long)]
         sim: Option<i32>,
     },
-    /// Run a YAML job against a device — or, with `--autoanswer`, serve it for inbound calls.
+    /// Run a YAML job on a phone, or serve it for incoming calls with `--autoanswer`.
     Run {
         /// Path to the YAML job file.
         path: PathBuf,
@@ -119,8 +132,12 @@ enum Command {
         record_dir: Option<PathBuf>,
     },
     /// Play an audio file out the sound card.
-    Play { file: PathBuf },
+    Play {
+        /// Audio file, in any format the playback tool reads.
+        file: PathBuf,
+    },
     /// Export a setup folder (job scripts + samples + the active config) to a zip bundle.
+    ///
     /// Recordings are excluded (per the config's audio.record_dir).
     Export {
         /// Folder to export (defaults to the current directory).
@@ -133,9 +150,10 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
-    /// Import an extracted bundle folder: install its config.yaml (paths pointed at the
-    /// folder), precheck this machine's audio devices/tools (interactive fixes on a
-    /// terminal), and restart dialfd so it takes effect.
+    /// Import a bundle made by `dialf export`, and restart dialfd with it.
+    ///
+    /// Installs its config.yaml (paths pointed at the folder) and prechecks this machine's
+    /// audio devices and tools, offering fixes on a terminal.
     Import {
         /// A bundle folder, or a bundle .zip (extracted flat into the current folder,
         /// stripping the zip's own top-level folder if it has one).
@@ -147,26 +165,38 @@ enum Command {
         #[arg(long)]
         no_restart: bool,
     },
-    /// Print the capability manifest: the script steps this build implements, and the spec
-    /// version. Clients validate scripts against it before dispatching them.
+    /// Print which job steps this build implements, and the spec version.
+    ///
+    /// Clients validate scripts against it before dispatching them.
     Manifest {
         /// Ask the running daemon instead of reporting what this binary implements. Use it to
         /// check a daemon you did not just build — the two can differ across an upgrade.
         #[arg(long)]
         daemon: bool,
     },
-    /// Runtime overrides: change where recordings land and how inbound numbers are
-    /// auto-answered, without touching config.yaml. In-memory only — a daemon restart
-    /// clears them.
+    /// Change the recordings folder or auto-answer until dialfd restarts.
+    ///
+    /// config.yaml is not touched.
     Override {
         #[command(subcommand)]
         action: OverrideAction,
     },
+    /// Holds the hands-free link to one phone; started by dialfd.
+    #[command(hide = true)]
+    BluetoothHelper {
+        phone: String,
+        #[arg(long)]
+        messages: bool,
+    },
+    /// Streams an iPhone's screen over USB; started by dialfd.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    IosCapture { phone: String },
     /// Install/manage dialfd as an OS background service (launchd/systemd).
     Service {
         #[command(subcommand)]
         action: ServiceAction,
-        /// Install for the current user (login) instead of system-wide (boot).
+        /// Use the current user's service (starts at login), not the system-wide one (boot).
         #[arg(long, global = true)]
         user: bool,
     },
@@ -174,28 +204,48 @@ enum Command {
 
 #[derive(Subcommand)]
 enum DevicesAction {
-    /// Share attached devices with remote machines.
+    /// List the phones paired with this computer over Bluetooth, and which ones DialF drives.
     ///
-    /// Name what to expose with `--target <serial>` (repeatable) or `--all`.
+    /// Name a phone under `bluetooth_phones` in config.yaml to drive its calls and
+    /// texts without the DialF Phone app. DialF never connects to a paired phone that isn't
+    /// named there.
+    Bluetooth,
+    /// Share a connected phone: --android over adb, or --ios as a web page.
+    ///
+    /// Every use names one of the two, --list, --status and --stop included.
+    ///
+    /// Name what to expose with `--target`, once per phone, or use `--all`. Several iPhones share
+    /// one web address, which lists them.
     ///
     /// Without `--token` the share is open to anyone who can reach it — fine on a trusted or
-    /// overlay network, not on one you don't control. With `--token` a one-time secret is
-    /// printed and clients must use `dialf devices connect`; it authenticates them but does
-    /// not encrypt the session, so tunnel it outside a trusted network either way.
+    /// overlay network, not on one you don't control. With `--token`, adb clients must connect
+    /// through `dialf devices connect`, and the iPhone page asks for a code. Neither encrypts
+    /// the session, so tunnel it outside a trusted network either way.
     ///
     /// Shares expire on their own (default 1h) so a forgotten one closes itself.
+    #[command(group = clap::ArgGroup::new("platform").required(true).args(["android", "ios"]))]
     Share {
-        /// Share over adb (Android). The default, and currently the only protocol.
+        /// Android phones, over adb.
         #[arg(long)]
-        adb: bool,
-        /// Device serial to expose, as `adb devices` reports it. Repeat for several.
-        #[arg(long = "target", value_name = "SERIAL")]
+        android: bool,
+        /// An iPhone's screen, sound and touch, as a web page (DialF Remote).
+        ///
+        /// Needs a Mac with Xcode, the iPhone on a cable, and `dialf devices ios-setup` run
+        /// once.
+        #[arg(long, conflicts_with_all = ["forward_ports"])]
+        ios: bool,
+        /// Phone to expose; repeat for several. Android: its serial, as `adb devices` reports
+        /// it. iPhone: its name.
+        #[arg(long = "target", value_name = "SERIAL|NAME")]
         targets: Vec<String>,
-        /// Expose every attached device, including ones plugged in later.
+        /// Expose every phone attached to this computer instead of naming them with --target.
+        ///
+        /// Android: also those plugged in later. iPhones: those attached now that
+        /// `dialf devices ios-setup` has been run for.
         #[arg(long, conflicts_with = "targets")]
         all: bool,
-        /// Issue a one-time token that clients must present. Printed once when the share
-        /// starts and never stored, so a restarted share has a new one.
+        /// Require a secret: one token for adb; for an iPhone two codes, to view or to control.
+        /// Printed once and never stored, so a restarted share has new ones.
         #[arg(long)]
         token: bool,
         /// Seconds before the share stops itself; 0 or less never expires (default 3600).
@@ -210,22 +260,38 @@ enum DevicesAction {
         /// Repeat the flag for several.
         #[arg(long = "forward-port", value_name = "PORT|START-END")]
         forward_ports: Vec<String>,
-        /// Listen address; overrides `adb_share.bind` for this run only.
+        /// Listen address (default 0.0.0.0:5939; 0.0.0.0:5940 for an iPhone).
+        ///
+        /// For Android it overrides `adb_share.bind` for this run only.
         #[arg(long)]
         bind: Option<String>,
-        /// Show what is being shared, and whether adb answers behind it.
+        /// Show what is being shared, and whether it works.
         #[arg(long, conflicts_with_all = ["targets", "all", "bind", "token", "forward_ports"])]
         status: bool,
         /// Stop sharing and drop in-flight connections.
         #[arg(long, conflicts_with_all = ["targets", "all", "bind", "token", "forward_ports", "status"])]
         stop: bool,
-        /// List the attached devices that `--target` can name.
+        /// List what `--target` can name.
         #[arg(long, conflicts_with_all = ["targets", "all", "bind", "token", "forward_ports", "status", "stop"])]
         list: bool,
     },
-    /// Connect to a token-protected share, exposing it as a local port.
+    /// Build and sign DialF Remote, the helper that `share --ios` runs on the iPhone.
     ///
-    /// Needed only when the host ran `share --token`, because `adb` cannot perform the token
+    /// Uses the Apple account in Xcode. With a free account, repeat it every 7 days.
+    IosSetup {
+        /// The iPhone's name; it must be on a cable. Repeat for several.
+        #[arg(long = "target", value_name = "NAME", required = true)]
+        targets: Vec<String>,
+        /// Apple team ID, when Xcode knows several.
+        #[arg(long)]
+        team: Option<String>,
+        /// App ID to sign as (default: one derived from the team).
+        #[arg(long)]
+        bundle_id: Option<String>,
+    },
+    /// Connect to a token-protected Android share, exposing it as a local port.
+    ///
+    /// Needed only when the host ran `share --android --token`, because `adb` cannot perform the token
     /// handshake — this does it per connection. Then use stock tooling:
     /// `adb -H 127.0.0.1 -P 5038 …`. Runs until Ctrl+C.
     ///
@@ -266,14 +332,18 @@ enum ServiceAction {
 
 #[derive(Subcommand)]
 enum SmsAction {
-    /// Send a text: dialf sms send <device> <to> <body>.
+    /// Send a text.
     Send {
+        /// Phone id from `dialf devices`.
         device: String,
+        /// Phone number to text.
         to: String,
+        /// The message, in quotes.
         body: String,
     },
-    /// List recent texts: dialf sms list <device> [--human].
+    /// List recent texts.
     List {
+        /// Phone id from `dialf devices`.
         device: String,
         /// Pretty, human-readable output (formatted times and numbers).
         #[arg(long)]
@@ -283,17 +353,20 @@ enum SmsAction {
 
 #[derive(Subcommand)]
 enum VoicemailAction {
-    /// Disable voicemail forwarding (dials #004#): dialf voicemail off <device> [--sim N].
+    /// Disable voicemail forwarding (dials #004#).
     Off {
+        /// Phone id from `dialf devices`.
         device: String,
         /// SIM subscription id (from `dialf sims`); omit for the default SIM.
         #[arg(long)]
         sim: Option<i32>,
     },
-    /// Re-enable voicemail forwarding: dialf voicemail on <device> [--number <vm#>] [--sim N].
+    /// Re-enable voicemail forwarding.
+    ///
     /// Without --number, dials *004# (re-activate); some carriers (e.g. T-Mobile) require
     /// --number to re-register the forwarding target as **004*<number>#.
     On {
+        /// Phone id from `dialf devices`.
         device: String,
         /// Voicemail number to forward to (registers via **004*<number>#).
         #[arg(long)]
@@ -306,27 +379,37 @@ enum VoicemailAction {
 
 #[derive(Subcommand)]
 enum CallAction {
-    /// Place a call: dialf call dial <device> <number> [--sim <sub_id>].
+    /// Place a call.
     Dial {
+        /// Phone id from `dialf devices`.
         device: String,
+        /// Phone number to call.
         number: String,
         /// SIM subscription id to call on (from `dialf sims`); omit for the default SIM.
         #[arg(long)]
         sim: Option<i32>,
     },
-    /// Answer the ringing call: dialf call answer <device>.
-    Answer { device: String },
-    /// Hang up the active call: dialf call hangup <device>.
-    Hangup { device: String },
-    /// Decline the ringing call: dialf call reject <device> [--drop].
+    /// Answer the ringing call.
+    Answer {
+        /// Phone id from `dialf devices`.
+        device: String,
+    },
+    /// Hang up the active call.
+    Hangup {
+        /// Phone id from `dialf devices`.
+        device: String,
+    },
+    /// Decline the ringing call.
     Reject {
+        /// Phone id from `dialf devices`.
         device: String,
         /// Answer then instantly hang up so the caller can't leave voicemail.
         #[arg(long)]
         drop: bool,
     },
-    /// List the recent call log: dialf call list <device> [--human].
+    /// List the recent call log (needs the DialF Phone app).
     List {
+        /// Phone id from `dialf devices`.
         device: String,
         /// Pretty, human-readable output (formatted times, numbers, durations).
         #[arg(long)]
@@ -469,6 +552,8 @@ async fn main() -> anyhow::Result<()> {
                 }
                 if none {
                     print!("{}", explain_no_phones(&socket).await);
+                } else if let Some(info) = call(&socket, ControlOp::ServerInfo).await.ok().and_then(|r| r.data) {
+                    bluetooth_problems(&info).iter().for_each(|line| println!("{line}"));
                 }
             } else {
                 print_response(&resp);
@@ -700,6 +785,10 @@ async fn main() -> anyhow::Result<()> {
             print_response(&resp);
             ok_or_err(resp)
         }
+        Command::BluetoothHelper { phone, messages: true } => dialf::bluetooth::helper::run_messages(&phone),
+        Command::BluetoothHelper { phone, .. } => dialf::bluetooth::helper::run(&phone),
+        #[cfg(target_os = "macos")]
+        Command::IosCapture { phone } => dialf::ios::capture::run(&phone),
         Command::Service { action, user } => {
             let scope = if user {
                 dialf::service::Scope::User
@@ -724,8 +813,10 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
     use dialf::share::Profile;
 
     match action {
+        DevicesAction::Bluetooth => list_bluetooth_phones().await,
         DevicesAction::Share {
-            adb: _, // the only protocol today; accepted so scripts can be explicit
+            android: _, // clap requires exactly one of the two
+            ios,
             targets,
             all,
             token,
@@ -737,20 +828,24 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
             list,
         } => {
             let socket = Config::resolve_client_socket();
+            let profile = Some(if ios { "ios" } else { "android" }.to_string());
             let op = if stop {
-                ControlOp::ShareStop { profile: None }
+                ControlOp::ShareStop { profile }
             } else if status {
-                ControlOp::ShareStatus { profile: None }
+                ControlOp::ShareStatus { profile }
             } else if list {
-                ControlOp::ShareDevices { profile: None }
+                ControlOp::ShareDevices { profile }
             } else {
                 // Starting is the default, but only once it is clear what to expose.
                 if targets.is_empty() && !all {
-                    print_attachable_devices(&socket).await;
+                    print_attachable_devices(&socket, profile).await;
+                    if ios {
+                        anyhow::bail!("name what to share with --target <name>, or pass --all");
+                    }
                     anyhow::bail!("name what to share with --target <serial>, or pass --all");
                 }
                 ControlOp::ShareStart {
-                    profile: None,
+                    profile,
                     bind,
                     targets,
                     all,
@@ -770,8 +865,15 @@ async fn run_devices_action(action: DevicesAction) -> anyhow::Result<()> {
             if resp.ok == Some(false) {
                 anyhow::bail!(resp.error.unwrap_or_else(|| "share request failed".to_string()));
             }
+            if ios && !list {
+                return print_ios_share(&socket, resp.data.unwrap_or_default(), !stop && !status).await;
+            }
             print_share_result(resp.data.as_ref());
             Ok(())
+        }
+        DevicesAction::IosSetup { targets, team, bundle_id } => {
+            let phones = dialf::ios::find(&targets).await?;
+            dialf::ios::setup::run(&phones, team, bundle_id).await
         }
         DevicesAction::Connect { host, token, bind } => {
             let target = dialf::share::client::target_addr(&host, Profile::Adb)?;
@@ -805,7 +907,7 @@ fn resolve_share_token(flag: Option<String>) -> anyhow::Result<String> {
     }
     anyhow::bail!(
         "no share token — pass --token <dvs_…> or set $DIALF_SHARE_TOKEN. The host prints \
-         the token once, when it runs `dialf devices share --token`."
+         the token once, when it runs `dialf devices share --android --token`."
     )
 }
 
@@ -840,8 +942,8 @@ async fn warn_if_not_the_live_config(bundled: &Path) {
 }
 
 /// Show what `--target` could name, for the error path when nothing was named.
-async fn print_attachable_devices(socket: &Path) {
-    let resp = match call(socket, ControlOp::ShareDevices { profile: None }).await {
+async fn print_attachable_devices(socket: &Path, profile: Option<String>) {
+    let resp = match call(socket, ControlOp::ShareDevices { profile }).await {
         Ok(r) if r.ok != Some(false) => r,
         // Don't claim "no devices" when the real problem was the request — an older daemon
         // that doesn't know `share.devices` would otherwise look like an empty host.
@@ -880,6 +982,75 @@ async fn print_attachable_devices(socket: &Path) {
         };
         eprintln!("  {serial}  {model}{note}");
     }
+}
+
+/// Report on an iPhone share; `started` waits for the phone, so its problems show up here.
+async fn print_ios_share(socket: &Path, d: serde_json::Value, started: bool) -> anyhow::Result<()> {
+    match (d["running"].as_bool(), d["stopped"].as_bool()) {
+        (_, Some(true)) => println!("iPhone share stopped ({})", d["bind"].as_str().unwrap_or("?")),
+        (Some(true), _) => {}
+        _ => println!("iPhone share: not running"),
+    }
+    if d["running"] != true {
+        return Ok(());
+    }
+    let bind = d["bind"].as_str().unwrap_or("?");
+    let port = bind.rsplit(':').next().unwrap_or("5940");
+    let hosts: Vec<String> =
+        d["addresses"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(String::from).collect();
+    let host = pick_host(bind, &hosts);
+    let phones = |d: &serde_json::Value| d["phones"].as_array().cloned().unwrap_or_default();
+    let names: Vec<String> = phones(&d).iter().filter_map(|p| p["name"].as_str()).map(String::from).collect();
+    println!("sharing {} — open http://{host}:{port}", names.join(", "));
+    for s in d["skipped"].as_array().into_iter().flatten().filter_map(|s| s.as_str()) {
+        println!("  not shared — {s}");
+    }
+    if host != bind.rsplit_once(':').map_or(bind, |b| b.0) && hosts.len() > 1 {
+        println!("  (also reachable at {})", hosts[1..].join(", "));
+    }
+    print_expiry(d["expires_in"].as_u64(), true);
+    if let (Some(view), Some(control)) = (d["codes"]["view"].as_str(), d["codes"]["control"].as_str()) {
+        println!("\n  code to view:             {view}\n  code to view and control: {control}");
+        println!("  (shown once, not saved — a restarted share issues new ones)");
+    }
+    if d["public"] == true && d["auth"] == false {
+        println!(
+            "\n  OPEN SHARE — anyone who can reach {host}:{port} can watch what is shared here, including\n  \
+             messages and codes, and control it. Safe only on a network you trust (VPN/Netbird).\n  \
+             Otherwise stop it and re-share with --token."
+        );
+    } else if d["public"] == true {
+        println!(
+            "\n  NOTE: codes sign people in but nothing is encrypted — tunnel over VPN/SSH\n  \
+             outside a trusted network."
+        );
+    }
+    println!();
+    let (mut now, mut said) = (d, vec![String::new(); names.len()]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    loop {
+        if now["running"] != true {
+            anyhow::bail!("the share ended");
+        }
+        for ((p, name), said) in phones(&now).iter().zip(&names).zip(&mut said) {
+            let note = p["note"].as_str().unwrap_or("ready");
+            if note != said {
+                println!("  {name}: {note}");
+                *said = note.to_string();
+            }
+        }
+        if now["ready"] == true || !started || std::time::Instant::now() > deadline {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        now = call(socket, ControlOp::ShareStatus { profile: Some("ios".into()) }).await?.data.unwrap_or_default();
+    }
+    for p in phones(&now) {
+        if let (Some(name), Some(why)) = (p["name"].as_str(), p["video_problem"].as_str()) {
+            println!("  {name}: using slower pictures without sound — {why}");
+        }
+    }
+    Ok(())
 }
 
 /// Render a `share.*` response as a few readable lines rather than raw JSON.
@@ -1563,6 +1734,42 @@ fn human_calls(c: &serde_json::Value) {
 /// the way, or a loopback bind. The firewall is checked here rather than by the daemon so a
 /// port opened a minute ago is seen as open — the CLI and daemon are always on the same host
 /// (Unix socket).
+async fn list_bluetooth_phones() -> anyhow::Result<()> {
+    // Main thread, like every IOBluetooth call; `main` runs this future there.
+    let phones = dialf::bluetooth::helper::discover()?;
+    let info = call(&Config::resolve_client_socket(), ControlOp::ServerInfo).await.ok().and_then(|r| r.data);
+    let status = |name: &str| {
+        let links = info.as_ref()?.get("bluetooth")?.as_object()?;
+        let (_, s) = links.iter().find(|(k, _)| dialf::bluetooth::same_name(k, name))?;
+        s.as_str().map(str::to_string)
+    };
+    if phones.is_empty() {
+        println!("No phone is paired with this computer. Pair it in the Bluetooth settings.");
+    }
+    for p in &phones {
+        let state = status(&p.name).unwrap_or_else(|| {
+            if p.hands_free { "not used by DialF" } else { "does not offer hands-free calling" }.to_string()
+        });
+        println!("{:<28} {state}", p.name);
+    }
+    if phones.iter().any(|p| p.hands_free && status(&p.name).is_none()) {
+        println!("\nTo drive a phone's calls and texts, name it in config.yaml and restart dialfd:\n\nbluetooth_phones:\n  - \"<name as listed>\"");
+    }
+    Ok(())
+}
+
+/// Lines for configured Bluetooth phones that aren't connected, from `server.info`.
+fn bluetooth_problems(info: &serde_json::Value) -> Vec<String> {
+    let links = info.get("bluetooth").and_then(|v| v.as_object());
+    links
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, s)| Some((name, s.as_str()?)))
+        .filter(|(_, s)| *s != "connected")
+        .map(|(name, s)| format!("Bluetooth phone {name}: {s}"))
+        .collect()
+}
+
 async fn explain_no_phones(socket: &Path) -> String {
     use dialf::reachability::{checklist, firewall_findings, render_no_phones, Finding};
     let info = call(socket, ControlOp::ServerInfo)
@@ -1574,6 +1781,12 @@ async fn explain_no_phones(socket: &Path) -> String {
         .get("ws_bind")
         .and_then(|v| v.as_str())
         .unwrap_or(dialf::config::DEFAULT_WS_BIND);
+    // With only Bluetooth phones configured, the WiFi checklist would be the wrong advice; the
+    // Bluetooth reason alone is the answer.
+    let bluetooth = bluetooth_problems(&info);
+    if !bluetooth.is_empty() {
+        return bluetooth.join("\n") + "\n";
+    }
     let system = socket == dialf::config::system_control_socket();
     dialf::reachability::set_system_service(system);
     let Some(port) = dialf::daemon::lan_ws_port(ws_bind) else {
@@ -1594,7 +1807,11 @@ async fn explain_no_phones(socket: &Path) -> String {
 fn human_device(d: &serde_json::Value) {
     let id = d.get("id").and_then(|v| v.as_str()).unwrap_or("?");
     let name = d.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let addr = d.get("addr").and_then(|v| v.as_str()).unwrap_or("-");
+    let bluetooth = d.get("bluetooth").filter(|v| !v.is_null());
+    let addr = match bluetooth {
+        Some(_) => "bluetooth",
+        None => d.get("addr").and_then(|v| v.as_str()).unwrap_or("-"),
+    };
     let seen = d.get("last_seen_ms").and_then(|v| v.as_i64()).unwrap_or(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1612,6 +1829,16 @@ fn human_device(d: &serde_json::Value) {
     println!("{id:<20} {name:<16} {addr:<16} seen {ago}s ago   {call}");
     if let Some(line) = human_adb(d.get("adb")) {
         println!("  {line}");
+    }
+    if let Some(b) = bluetooth {
+        let level = |k: &str| b.get(k).and_then(|v| v.as_i64()).map_or("?".into(), |v| format!("{v}/5"));
+        let service = match b.get("service").and_then(|v| v.as_bool()) {
+            Some(true) => "yes",
+            Some(false) => "NONE — it can't place or receive mobile calls",
+            None => "?",
+        };
+        println!("  mobile service: {service}   signal {}   battery {}", level("signal"), level("battery"));
+        println!("  texts: {}", b.get("texts").and_then(|v| v.as_str()).unwrap_or("connecting"));
     }
 }
 
@@ -1804,7 +2031,7 @@ mod tests {
         // Everything else is a short-lived client whose stdout is often piped.
         assert!(!super::needs_sigpipe_ignored(&a("--version")));
         assert!(!super::needs_sigpipe_ignored(&a("devices --human")));
-        assert!(!super::needs_sigpipe_ignored(&a("devices share --list")));
+        assert!(!super::needs_sigpipe_ignored(&a("devices share --android --list")));
         assert!(!super::needs_sigpipe_ignored(&a("run daemon.yaml")), "a job file named daemon");
         assert!(!super::needs_sigpipe_ignored(&[]));
     }
@@ -1897,5 +2124,40 @@ mod tests {
         // Short codes / non-numbers aren't valid phone numbers -> passed through unchanged.
         assert_eq!(fmt_number("123"), "123");
         assert_eq!(fmt_number("3002"), "3002");
+    }
+
+    /// `--help` is the first documentation people see: nothing in it may be unexplained.
+    #[test]
+    fn every_command_and_argument_is_explained() {
+        fn walk(c: &clap::Command, path: &str) {
+            let path = format!("{path} {}", c.get_name());
+            assert!(c.get_about().is_some(), "{path} has no description");
+            for a in c.get_arguments().filter(|a| !a.is_hide_set()) {
+                let known = matches!(a.get_id().as_str(), "help" | "version");
+                assert!(known || a.get_help().is_some(), "{path}: {} has no description", a.get_id());
+            }
+            c.get_subcommands().filter(|c| !c.is_hide_set()).for_each(|c| walk(c, &path));
+        }
+        walk(&<super::Cli as clap::CommandFactory>::command(), "");
+    }
+
+    #[test]
+    fn share_needs_exactly_one_platform() {
+        let ok = |line: &str| {
+            let args = ["dialf", "devices", "share"].into_iter().chain(line.split(' '));
+            <super::Cli as clap::Parser>::try_parse_from(args).is_ok()
+        };
+        assert!(ok("--android --target X"));
+        assert!(ok("--android --all"));
+        assert!(ok("--android --stop"));
+        assert!(ok("--ios --list"));
+        for none in ["--target X", "--all", "--list", "--status", "--stop"] {
+            assert!(!ok(none), "{none}");
+        }
+        assert!(ok("--ios --target X"));
+        assert!(!ok("--ios --android --target X"));
+        assert!(ok("--ios --all"));
+        assert!(ok("--ios --target X --target Y"));
+        assert!(!ok("--all --target X"));
     }
 }

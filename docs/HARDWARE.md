@@ -1,9 +1,9 @@
 # Audio bridge & host setup
 
-DialF's audio plane is physical: a USB sound card bridges the phone and the host, because
-Android won't let an app capture/inject cellular-call audio. `dialfd` plays prompts out the
-card and records the far end from the card. This guide covers the wiring, the phone routing,
-and — the fiddly part — running `dialfd` so it can actually capture the mic on macOS.
+DialF's audio plane is physical: a USB sound card bridges the phone and the host, because phones
+don't let an app capture/inject cellular-call audio. It is the same whether DialF controls the
+phone over WiFi or Bluetooth. `dialfd` plays prompts out the card and records the far end from the
+card. This guide covers the wiring, the phone routing, and — the fiddly part — running `dialfd` so it can actually capture the mic on macOS.
 
 ## Quick start: record a call
 
@@ -15,19 +15,20 @@ and — the fiddly part — running `dialfd` so it can actually capture the mic 
 3. **Configure** `~/.config/dialf/config.yaml` — `audio.capture_device`/`playback_device` =
    your card, `record_dir`, `mix_recording: true` (see `config.example.yaml`).
 4. **Run dialfd where it can use the mic:**
-   - **Linux:** `dialf service install` (systemd, records headless — no permission gate), or `dialf daemon`.
+   - **Linux:** `sudo dialf service install` (systemd, records headless — no permission gate), or `dialf daemon`.
    - **macOS:** `dialf service install --user` (login LaunchAgent) and **Allow** the mic prompt
      (a *system* daemon can't record — see below). Because the binary is unsigned, macOS
      re-prompts for the mic after a version bump (`dialf service install` repoints at the new
      binary) — just **Allow** it again. If recording silently yields an empty `rx.wav`, that
      grant is the cause.
-5. **Phone app:** keep **Route calls to wired headset** on, then **Start service**.
+5. **Phone app (Android):** keep **Route calls to wired headset** on, then **Start service**.
 6. **Record:**
    ```sh
    dialf run server/jobs/live-call.yaml   --device <id>   # call + record
-   dialf run server/jobs/record-only.yaml --device <id>   # record only, no call
+   dialf run server/jobs/record-only.yaml                 # record only, no call, no phone needed
    ```
-   → writes `<job>-rx.wav`, `-tx.wav`, `-mix.wav` in `record_dir`.
+   → writes `<job>-rx.wav`, `-tx.wav`, `-mix.wav` in `record_dir`, where `<job>` is
+   `dialf-job[-<name>]-<timestamp>`.
 
 ## Wiring (sound card ↔ phone)
 
@@ -61,12 +62,15 @@ or line cable won't do mic injection — it needs the TRRS mic pin.
 quiet, raise the card's input gain first; you can also add software gain in `dialfd` (see
 `capture_cmd` below). Tested interface: Arturia **MiniFuse 2** (CoreAudio name `MiniFuse 2`).
 
-## Phone app
+## Routing the call to the bridge
 
-Open the DialF app and leave **"Route calls to wired headset" ON** (default). This makes
+**With the DialF Phone app:** leave **"Route calls to wired headset" ON** (default). This makes
 `InCallService` pin call audio to `ROUTE_WIRED_HEADSET`, so the call's mic + earpiece use the
 wired bridge instead of the phone's built-in mic/earpiece. Without it, the phone uses its own
 mic and the bridge does nothing.
+
+**Over Bluetooth:** there is no app and no such setting; the phone should use the wired headset by
+itself. DialF closes any Bluetooth audio link the phone opens. This path has not been tested yet.
 
 ## Running dialfd so it can record (macOS)
 
@@ -174,7 +178,7 @@ whatever the legs' channel count — it carries one call channel per leg.)
 
 ```sh
 dialf run server/jobs/live-call.yaml   --device <id>   # call + record
-dialf run server/jobs/record-only.yaml --device <id>   # record only, no dial
+dialf run server/jobs/record-only.yaml                 # record only, no dial
 ```
 
 Tip: serve the WAVs to listen from another machine — `atem serv files <dir> --background`.

@@ -9,7 +9,7 @@
 #   - In config.yaml `audio:`  playback_device: "BlackHole 2ch"  capture_device: "BlackHole 16ch"
 #     plus record_dir + mix_recording: true (see config.example.yaml).
 #   - Point the agent's audio at:  input = BlackHole 2ch,  output = BlackHole 16ch.
-#   - Run:  dialf run jobs/blackhole.yaml        # audio-only -> no --device / no phone needed
+#   - Run:  dialf run server/jobs/blackhole.yaml        # audio-only -> no --device / no phone needed
 #
 # Each turn plays a prompt (recorded as tx), then waits for the agent to speak and stop (rx).
 # Afterward: cross-correlate tx vs rx for round-trip latency; the tx-end -> rx-onset gap is the
